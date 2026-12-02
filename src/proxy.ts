@@ -4,6 +4,10 @@ import { NextResponse, type NextRequest } from "next/server";
 // Refreshes the Supabase session cookie and sends signed-out visitors to /login.
 // This is an optimistic check only; pages and actions re-check the member (see lib/auth.ts).
 export async function proxy(request: NextRequest) {
+  // a fresh deploy before the Supabase env vars are set would otherwise 500 on every page
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    return new NextResponse("Leverage HQ is deployed but not connected to its database yet. Add the Supabase environment variables in Vercel, then redeploy.", { status: 503 });
+  }
   let response = NextResponse.next({ request });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     cookies: {
