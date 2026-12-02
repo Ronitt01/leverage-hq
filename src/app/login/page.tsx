@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Logo, Notice } from "@/components/ui";
 import { LoginForm } from "./login-form";
+import { FulcrumHero } from "./fulcrum-hero";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -8,7 +9,8 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const { reason } = await searchParams;
   return (
     <main className="grid min-h-dvh md:grid-cols-[1.1fr_1fr]">
-      <section className="flex flex-col justify-between gap-12 border-b border-line px-6 py-10 md:border-b-0 md:border-r md:px-14 md:py-14">
+      <section className="relative isolate flex flex-col justify-between gap-12 overflow-hidden border-b border-line px-6 py-10 md:border-b-0 md:border-r md:px-14 md:py-14">
+        <FulcrumHero />
         <Logo size="lg" />
         <div className="max-w-lg">
           <p className="label mb-4 text-orange">Members only</p>

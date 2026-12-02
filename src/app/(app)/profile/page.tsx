@@ -4,7 +4,8 @@ import { BADGE_LABEL } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { ActionForm } from "@/components/form";
 import { changePassword, updateProfile } from "./actions";
-import { Avatar, Field, Input, PageHeader, Panel, SectionTitle, Tag, Textarea } from "@/components/ui";
+import { Field, Input, PageHeader, Panel, SectionTitle, Tag, Textarea } from "@/components/ui";
+import { MemberCard } from "@/components/member-card";
 
 export const metadata: Metadata = { title: "Profile" };
 
@@ -51,14 +52,9 @@ export default async function ProfilePage() {
           </section>
         </div>
 
-        <Panel as="div" className="flex h-fit flex-col gap-6">
-          <div className="flex items-center gap-3">
-            <Avatar name={me.display_name} />
-            <div className="min-w-0">
-              <p className="truncate font-semibold">{me.display_name}</p>
-              <p className="label truncate">@{me.username}</p>
-            </div>
-          </div>
+        <div className="order-first flex h-fit flex-col gap-6 lg:order-none">
+        <MemberCard name={me.display_name} role={ROLE_LABEL[me.role]} username={me.username} />
+        <Panel as="div" className="flex flex-col gap-6">
           <dl className="flex flex-col gap-4">
             <div>
               <dt className="label">Role</dt>
@@ -82,6 +78,7 @@ export default async function ProfilePage() {
             </div>
           </dl>
         </Panel>
+        </div>
       </div>
     </div>
   );
