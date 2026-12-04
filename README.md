@@ -108,7 +108,7 @@ Roles: Super Admin and Admin manage everything; Group Leads run their group's pr
 ## Not built yet
 
 - Trading seasons, leaderboard and scoring for the Trading Lab
-- Profile photos (initials are shown instead)
+- Profile photos elsewhere in the app (the photo shows only on the member's own card; chat and lists show initials)
 - Document version history (replacing a file bumps the version and overwrites it)
 - Scheduled reminder emails for task due dates (needs a cron job)
 - Editing chat messages; highlighting search matches
