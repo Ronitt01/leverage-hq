@@ -1,0 +1,183 @@
+import Link from "next/link";
+import { after } from "next/server";
+import { requireMe } from "@/lib/auth";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { ButtonLink, PageHeader, SectionTitle, Tag, cx } from "@/components/ui";
+
+export const metadata = { title: "Member guide" };
+
+const WEEK = [
+  { when: "Day 1", title: "Make your card", text: "Set your password, write a bio and add your photo.", href: "/profile", cta: "Open Profile" },
+  { when: "Every visit", title: "Check the Dashboard", text: "Announcements, the open challenge, your points, tasks and the next event.", href: "/", cta: "Open Dashboard" },
+  { when: "Every day", title: "Talk to the club", text: "Chat in the general channel and your group’s private channel.", href: "/community", cta: "Open Community" },
+  { when: "Every week", title: "Play the Skill League", text: "Answer the weekly challenge before it closes and climb the leaderboard.", href: "/league", cta: "Open Skill League" },
+  { when: "When it opens", title: "Practise trading", text: "Buy and sell US stocks with pretend money, then write about it.", href: "/trading", cta: "Open Trading Lab" },
+];
+
+const AREAS = [
+  { href: "/community", title: "Community", text: "Live chat. Reply, react, share files and @mention people. Announcements are read-only for members." },
+  { href: "/knowledge", title: "Knowledge Hub", text: "Guides and materials the club publishes, sorted by category." },
+  { href: "/league", title: "Skill League", text: "Quizzes are scored instantly. Written cases are scored by admins, with feedback. Deadlines and attempt limits are firm." },
+  { href: "/projects", title: "Projects", text: "Your group’s task boards. Move your own tasks from to-do to doing to done." },
+  { href: "/events", title: "Events", text: "Club meets and sessions. RSVP going, maybe or not going. A full event still takes a maybe." },
+  { href: "/news", title: "News & Calendar", text: "Market headlines, the economic calendar and links the admins share." },
+];
+
+const VISIBILITY = [
+  ["Name, bio and role", "All club members"],
+  ["Messages in your group channel", "Your group and the admins"],
+  ["Card photo", "You, on your own profile"],
+  ["Skill League points", "Everyone, on the leaderboard"],
+  ["Time spent in the app", "Club admins, as totals only"],
+  ["Password", "Nobody, not even admins"],
+];
+
+const FAQ = [
+  ["I forgot my password", "Ask a club admin. They set a new starting password, and you change it on your Profile."],
+  ["How do I know when something’s new?", "Watch Notifications in the menu. You’re told about announcements, new challenges and events, @mentions, scores, badges and tasks given to you. Click one to jump to it."],
+  ["Why can’t I post in Announcements?", "It’s for admins, so club news doesn’t get buried. Chat in the general channel or your group’s channel instead."],
+  ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each challenge; there’s a new one most weeks."],
+  ["Is the trading real?", "No. The Trading Lab only connects Alpaca paper accounts, which use pretend money."],
+];
+
+export default async function Guide() {
+  const me = await requireMe();
+  const db = await createClient();
+  const admin = createAdminClient(); // photo and password history aren't readable by members
+  const [own, photo, password, trading] = await Promise.all([
+    db.from("profiles").select("guide_seen_at").eq("id", me.id).single(),
+    admin.from("profiles").select("photo_path").eq("id", me.id).single(),
+    admin.from("audit_logs").select("id").eq("actor_id", me.id).eq("action", "password.change").limit(1),
+    db.from("app_settings").select("value").eq("key", "trading_enabled").maybeSingle(),
+  ]);
+  const firstVisit = !own.data?.guide_seen_at;
+  if (firstVisit) {
+    // remember the visit after responding, so the Dashboard stops sending them here
+    after(async () => { await admin.from("profiles").update({ guide_seen_at: new Date().toISOString() }).eq("id", me.id).is("guide_seen_at", null); });
+  }
+
+  const checklist = [
+    { label: "Sign in with the ID and password you were given", done: true, href: null },
+    { label: "Change your password to one only you know", done: !!password.data?.length, href: "/profile#password-h" },
+    { label: "Write a short bio so members know who you are", done: !!me.bio?.trim(), href: "/profile" },
+    { label: "Add your photo to your member card", done: !!photo.data?.photo_path, href: "/profile" },
+  ];
+  const left = checklist.filter((c) => !c.done).length;
+  const tradingOpen = trading.data?.value === true;
+  const first = me.display_name.split(" ")[0];
+
+  return (
+    <div className="flex flex-col gap-12">
+      <PageHeader eyebrow="Start here" title={firstVisit ? `Welcome to the club, ${first}.` : "How Leverage HQ works"}>
+        <p className="max-w-2xl text-lg text-muted">
+          Leverage HQ is the club’s private website: chat, weekly challenges, projects, events and practice trading.
+          {firstVisit ? " Here’s how it works. You can come back to this guide any time from Member guide in the menu." : " Here’s everything you need to find your way around."}
+        </p>
+      </PageHeader>
+
+      {/* focal block: what's left of the first day */}
+      <section aria-labelledby="day1" className="grid gap-px border border-line bg-line md:grid-cols-[1fr_2fr]">
+        <div className="flex flex-col justify-between gap-6 bg-night p-6 md:p-8">
+          <div>
+            <p id="day1" className="label text-orange">Your first day</p>
+            <h2 className="mt-3 text-2xl md:text-3xl">{left ? `${left} thing${left > 1 ? "s" : ""} left to set up` : "You’re all set up"}</h2>
+          </div>
+          <p className="text-sm text-muted">It takes about ten minutes, all on your Profile.</p>
+        </div>
+        <ul className="divide-y divide-line bg-night">
+          {checklist.map((c) => (
+            <li key={c.label} className="flex items-center justify-between gap-4 px-6 py-4 md:px-8">
+              <span className="flex items-center gap-3">
+                <span aria-hidden className={cx("grid size-6 shrink-0 place-items-center border text-sm", c.done ? "border-orange bg-orange text-ink" : "border-line")}>{c.done ? "✓" : ""}</span>
+                <span className={c.done ? "text-muted line-through decoration-line" : "text-bone"}>{c.label}<span className="sr-only">{c.done ? " (done)" : " (to do)"}</span></span>
+              </span>
+              {!c.done && c.href && <Link href={c.href} className="label shrink-0 text-bone hover:text-orange">Do it</Link>}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="week-h">
+        <SectionTitle id="week-h">Your week, in five stops</SectionTitle>
+        <ol className="grid md:grid-cols-5">
+          {WEEK.map((s, i) => (
+            <li key={s.title} className="relative border-l-2 border-orange pb-8 pl-6 md:border-l-0 md:border-t-2 md:pb-0 md:pl-0 md:pr-5 md:pt-7 last:border-l-transparent last:md:border-t-transparent">
+              <span aria-hidden className={cx("absolute -left-[9px] top-0 size-4 rounded-full border-2 border-orange md:-top-[9px] md:left-0", i === 0 ? "bg-orange" : "bg-night")} />
+              <p className="label">{s.when}</p>
+              <h3 className="mt-1 text-lg">{s.title}</h3>
+              <p className="mt-1 text-sm text-muted">{s.text}</p>
+              <Link href={s.href} className="label mt-3 inline-block text-bone hover:text-orange">{s.cta}</Link>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="menu-h">
+        <SectionTitle id="menu-h">What’s in the menu</SectionTitle>
+        <ul className="grid gap-px border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+          {AREAS.map((a) => (
+            <li key={a.href} className="bg-night">
+              <Link href={a.href} className="block h-full p-5 hover:bg-raise">
+                <h3 className="text-lg">{a.title}</h3>
+                <p className="mt-2 text-sm text-muted">{a.text}</p>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="trade-h" className="grid gap-6 md:grid-cols-[1fr_2fr] md:gap-10">
+        <div>
+          <SectionTitle id="trade-h">The Trading Lab uses pretend money</SectionTitle>
+          {tradingOpen ? <Tag>Open now</Tag> : <Tag tone="gold">Locked for now</Tag>}
+          <p className="mt-3 text-sm text-muted">
+            {tradingOpen ? "The club has switched it on. Connect your practice account to start." : "It opens once the club switches it on. You’ll see an announcement when it does."}
+          </p>
+        </div>
+        <ol className="divide-y divide-line border-y border-line">
+          {[
+            ["Connect", "Link your own free Alpaca paper account, once, from the Trading Lab. No real money is ever involved."],
+            ["Trade", "Pick a US stock, choose buy or sell, and place a market or limit order. The club checks every order first."],
+            ["Reflect", "Write in your Journal why you made each trade and what happened. That’s where the learning is. A laptop is easier than a phone here."],
+          ].map(([t, d]) => (
+            <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
+              <span className="label text-orange">{t}</span>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className="grid gap-12 lg:grid-cols-2">
+        <section aria-labelledby="who-h">
+          <SectionTitle id="who-h">Who sees what</SectionTitle>
+          <table className="data-table">
+            <thead><tr><th>Your…</th><th>Who can see it</th></tr></thead>
+            <tbody>
+              {VISIBILITY.map(([what, who]) => <tr key={what}><td className="text-bone">{what}</td><td>{who}</td></tr>)}
+            </tbody>
+          </table>
+        </section>
+        <section aria-labelledby="faq-h">
+          <SectionTitle id="faq-h">Stuck?</SectionTitle>
+          <div className="border-t border-line">
+            {FAQ.map(([q, a]) => (
+              <details key={q} className="group border-b border-line">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 py-3 hover:text-orange">
+                  {q}<span aria-hidden className="text-muted transition-transform duration-150 group-open:rotate-45">+</span>
+                </summary>
+                <p className="pb-4 text-muted">{a}</p>
+              </details>
+            ))}
+          </div>
+          <p className="mt-4 text-sm text-muted">Anything else? Ask any club admin, or post in the general channel.</p>
+        </section>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 border-t border-line pt-8">
+        <ButtonLink href="/">Go to your Dashboard</ButtonLink>
+        {left > 0 && <ButtonLink href="/profile" variant="secondary">Finish your profile</ButtonLink>}
+      </div>
+    </div>
+  );
+}

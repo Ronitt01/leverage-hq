@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireMe } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { ButtonLink, Empty, Panel, SectionTitle, Tag } from "@/components/ui";
@@ -10,6 +11,8 @@ export const metadata = { title: "Dashboard" };
 export default async function Dashboard() {
   const me = await requireMe();
   const db = await createClient();
+  const { data: own } = await db.from("profiles").select("guide_seen_at").eq("id", me.id).single();
+  if (own && !own.guide_seen_at) redirect("/guide"); // first sign-in: show the Member guide once
   const now = new Date().toISOString();
 
   const [challenge, points, tasks, event, announcements, docs, conn, trading] = await Promise.all([

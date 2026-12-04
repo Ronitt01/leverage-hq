@@ -14,6 +14,7 @@ const NAV = [
   { href: "/events", label: "Events" },
   { href: "/news", label: "News & Calendar" },
   { href: "/trading", label: "Trading Lab" },
+  { href: "/guide", label: "Member guide" },
 ];
 
 export function Shell({ me, unread, showAdmin, children }: { me: { id: string; name: string; role: string }; unread: number; showAdmin: boolean; children: ReactNode }) {
