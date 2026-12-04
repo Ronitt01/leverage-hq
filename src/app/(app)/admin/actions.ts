@@ -167,20 +167,3 @@ export async function setGroupMembers(_: ActionState, fd: FormData): Promise<Act
   });
 }
 
-// ------------------------------------------------------------ settings
-export async function saveSettings(_: ActionState, fd: FormData): Promise<ActionState> {
-  return run(async () => {
-    const me = await requireRole();
-    const trading = fd.get("trading_enabled") === "on";
-    const blocklist = [...new Set(str(fd, "stock_blocklist").toUpperCase().split(/[\s,]+/).filter((s) => /^[A-Z.]{1,10}$/.test(s)))];
-    const db = createAdminClient();
-    const now = new Date().toISOString();
-    await db.from("app_settings").upsert([
-      { key: "trading_enabled", value: trading, updated_at: now },
-      { key: "stock_blocklist", value: blocklist, updated_at: now },
-    ]);
-    await audit(me.id, "settings.update", { type: "settings", id: "app" }, undefined, { trading_enabled: trading, blocklist: blocklist.length });
-    revalidatePath("/", "layout");
-    return trading ? "Saved. The Trading Lab is open to members." : "Saved. The Trading Lab is closed to members (admins can still demo it).";
-  });
-}

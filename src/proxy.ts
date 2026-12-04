@@ -27,7 +27,7 @@ export async function proxy(request: NextRequest) {
   }
   const { data } = await supabase.auth.getClaims();
   const signedIn = !!data?.claims;
-  const isPublic = path === "/login" || path.startsWith("/api/alpaca/callback");
+  const isPublic = path === "/login";
 
   if (!signedIn && !isPublic) {
     const url = request.nextUrl.clone();

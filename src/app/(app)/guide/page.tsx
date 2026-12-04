@@ -2,7 +2,7 @@ import Link from "next/link";
 import { after } from "next/server";
 import { requireMe } from "@/lib/auth";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { ButtonLink, PageHeader, SectionTitle, Tag, cx } from "@/components/ui";
+import { ButtonLink, PageHeader, SectionTitle, cx } from "@/components/ui";
 
 export const metadata = { title: "Member guide" };
 
@@ -11,7 +11,7 @@ const WEEK = [
   { when: "Every visit", title: "Check the Dashboard", text: "Announcements, the open challenge, your points, tasks and the next event.", href: "/", cta: "Open Dashboard" },
   { when: "Every day", title: "Talk to the club", text: "Chat in the general channel and your group’s private channel.", href: "/community", cta: "Open Community" },
   { when: "Every week", title: "Play the Skill League", text: "Answer the weekly challenge before it closes and climb the leaderboard.", href: "/league", cta: "Open Skill League" },
-  { when: "When it opens", title: "Practise trading", text: "Buy and sell US stocks with pretend money, then write about it.", href: "/trading", cta: "Open Trading Lab" },
+  { when: "Every day", title: "Trade the market", text: "Buy and sell stocks in a replayed market with practice money, and climb the leaderboard.", href: "/market", cta: "Open the market" },
 ];
 
 const AREAS = [
@@ -28,6 +28,8 @@ const VISIBILITY = [
   ["Messages in your group channel", "Your group and the admins"],
   ["Card photo", "You, on your own profile"],
   ["Skill League points", "Everyone, on the leaderboard"],
+  ["Your trades and holdings", "Only you, unless you share a trade"],
+  ["Your market net worth", "Everyone, on the market leaderboard"],
   ["Time spent in the app", "Club admins, as totals only"],
   ["Password", "Nobody, not even admins"],
 ];
@@ -37,18 +39,18 @@ const FAQ = [
   ["How do I know when something’s new?", "Watch Notifications in the menu. You’re told about announcements, new challenges and events, @mentions, scores, badges and tasks given to you. Click one to jump to it."],
   ["Why can’t I post in Announcements?", "It’s for admins, so club news doesn’t get buried. Chat in the general channel or your group’s channel instead."],
   ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each challenge; there’s a new one most weeks."],
-  ["Is the trading real?", "No. The Trading Lab only connects Alpaca paper accounts, which use pretend money."],
+  ["Is the trading real?", "No. The market replays real past prices with the company names changed and the prices scaled, so nobody can look up what happens next. All the money is practice money."],
+  ["Why did my intraday trade close by itself?", "Intraday positions close automatically at 15:20 market time, with a ₹50 + GST fee, just like at a real broker. Use Delivery to hold overnight."],
 ];
 
 export default async function Guide() {
   const me = await requireMe();
   const db = await createClient();
   const admin = createAdminClient(); // photo and password history aren't readable by members
-  const [own, photo, password, trading] = await Promise.all([
+  const [own, photo, password] = await Promise.all([
     db.from("profiles").select("guide_seen_at").eq("id", me.id).single(),
     admin.from("profiles").select("photo_path").eq("id", me.id).single(),
     admin.from("audit_logs").select("id").eq("actor_id", me.id).eq("action", "password.change").limit(1),
-    db.from("app_settings").select("value").eq("key", "trading_enabled").maybeSingle(),
   ]);
   const firstVisit = !own.data?.guide_seen_at;
   if (firstVisit) {
@@ -63,14 +65,13 @@ export default async function Guide() {
     { label: "Add your photo to your member card", done: !!photo.data?.photo_path, href: "/profile" },
   ];
   const left = checklist.filter((c) => !c.done).length;
-  const tradingOpen = trading.data?.value === true;
   const first = me.display_name.split(" ")[0];
 
   return (
     <div className="flex flex-col gap-12">
       <PageHeader eyebrow="Start here" title={firstVisit ? `Welcome to the club, ${first}.` : "How Leverage HQ works"}>
         <p className="max-w-2xl text-lg text-muted">
-          Leverage HQ is the club’s private website: chat, weekly challenges, projects, events and practice trading.
+          Leverage HQ is the club’s private website: chat, weekly challenges, projects, events and a practice stock market.
           {firstVisit ? " Here’s how it works. You can come back to this guide any time from Member guide in the menu." : " Here’s everything you need to find your way around."}
         </p>
       </PageHeader>
@@ -126,19 +127,20 @@ export default async function Guide() {
         </ul>
       </section>
 
-      <section aria-labelledby="trade-h" className="grid gap-6 md:grid-cols-[1fr_2fr] md:gap-10">
+      <section aria-labelledby="market-h" className="grid gap-6 md:grid-cols-[1fr_2fr] md:gap-10">
         <div>
-          <SectionTitle id="trade-h">The Trading Lab uses pretend money</SectionTitle>
-          {tradingOpen ? <Tag>Open now</Tag> : <Tag tone="gold">Locked for now</Tag>}
-          <p className="mt-3 text-sm text-muted">
-            {tradingOpen ? "The club has switched it on. Connect your practice account to start." : "It opens once the club switches it on. You’ll see an announcement when it does."}
+          <SectionTitle id="market-h">The market replays the past</SectionTitle>
+          <p className="text-sm text-muted">
+            Real prices from years of an Indian stock market, played back with new company names and scaled prices. You can’t look up what happens next. Everyone starts with the same practice money.
           </p>
+          <Link href="/market" className="label mt-3 inline-block text-bone hover:text-orange">Open the market</Link>
         </div>
         <ol className="divide-y divide-line border-y border-line">
           {[
-            ["Connect", "Link your own free Alpaca paper account, once, from the Trading Lab. No real money is ever involved."],
-            ["Trade", "Pick a US stock, choose buy or sell, and place a market or limit order. The club checks every order first."],
-            ["Reflect", "Write in your Journal why you made each trade and what happened. That’s where the learning is. A laptop is easier than a phone here."],
+            ["The clock", "Four trading days play every day, at 09:00, 12:00, 15:00 and 18:00 IST, weekends too. Each one runs 09:15 to 15:30 market time, squeezed into three hours. Days are numbered, never dated."],
+            ["Trade", "Buy with Delivery to hold overnight, or Intraday for 5× leverage that closes at 15:20. Market or limit orders. No short selling. Charges match a real broker’s."],
+            ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, your positions are sold."],
+            ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
           ].map(([t, d]) => (
             <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
               <span className="label text-orange">{t}</span>

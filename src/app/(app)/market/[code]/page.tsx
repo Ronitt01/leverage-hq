@@ -1,0 +1,110 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireMe } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/server";
+import { Empty, SectionTitle, Tag } from "@/components/ui";
+import { simTime } from "@/lib/market/clock";
+import { getInstruments } from "@/lib/market/data";
+import { portfolio } from "@/lib/market/engine";
+import { inr, price, qty as fmtQty, signed } from "@/lib/market/format";
+import { PriceChart } from "../chart";
+import { LivePrice } from "../live";
+import { OrderTicket } from "../ticket";
+import { CancelOrder, ShareTrade } from "../order-buttons";
+import { DayStats } from "./day-stats";
+
+export async function generateMetadata({ params }: PageProps<"/market/[code]">) {
+  return { title: `${(await params).code.toUpperCase()} · Market` };
+}
+
+export default async function Stock({ params }: PageProps<"/market/[code]">) {
+  const me = await requireMe();
+  const code = (await params).code.toUpperCase();
+  const inst = (await getInstruments()).find((i) => i.code === code);
+  if (!inst) notFound();
+  const { book, ctx, live, available, opens } = await portfolio(me.id);
+  const pos = { CNC: book.pos(inst.id, "CNC"), MIS: book.pos(inst.id, "MIS") };
+  if (inst.first_day > ctx.now.day && !pos.CNC) notFound(); // not listed yet: don't reveal it
+
+  const { data: fills } = await createAdminClient().from("market_orders")
+    .select("id, side, product, type, qty, fill_price, day, filled_minute, status, reason, limit_price, shared_message_id")
+    .eq("user_id", me.id).eq("instrument_id", inst.id).neq("status", "open").order("id", { ascending: false }).limit(8);
+  const openOrders = book.open.filter((o) => o.status === "open" && o.instrument_id === inst.id);
+  const last = live?.of(inst.id) ?? null;
+  const notListed = inst.first_day > ctx.now.day;
+
+  return (
+    <div className="flex flex-col gap-10">
+      <header className="flex flex-wrap items-end justify-between gap-6">
+        <div>
+          <Link href="/market" className="label hover:text-bone">← All stocks</Link>
+          <h1 className="mt-2 flex flex-wrap items-center gap-3 text-3xl md:text-[2.5rem]">{inst.code} <Tag>{inst.sector}</Tag></h1>
+          <p className="mt-1 text-muted">{inst.name}</p>
+        </div>
+        {notListed ? <p className="text-muted">Starts trading on a later day</p> : <LivePrice id={inst.id} size="lg" />}
+      </header>
+
+      <div className="grid gap-8 lg:grid-cols-[1fr_22rem]">
+        <div className="flex min-w-0 flex-col gap-8">
+          {!notListed && <DayStats id={inst.id} />}
+          {!notListed && <PriceChart key={inst.id} id={inst.id} title={inst.code} />}
+        </div>
+        <div className="flex flex-col gap-6">
+          {!notListed && (
+            <OrderTicket id={inst.id} code={inst.code} available={available} held={{ CNC: pos.CNC?.qty ?? 0, MIS: pos.MIS?.qty ?? 0 }} charges={ctx.charges} leverage={ctx.rules.mis_leverage} />
+          )}
+          <section aria-labelledby="pos-h">
+            <SectionTitle id="pos-h">Your position</SectionTitle>
+            {!pos.CNC && !pos.MIS ? (
+              <Empty title={`You don’t hold ${inst.code}`} />
+            ) : (
+              <dl className="divide-y divide-line border-y border-line">
+                {(["CNC", "MIS"] as const).map((p) => {
+                  const x = pos[p];
+                  if (!x) return null;
+                  const px = last ?? opens.get(inst.id) ?? x.avg_price;
+                  const pl = (px - x.avg_price) * x.qty;
+                  return (
+                    <div key={p} className="grid grid-cols-2 gap-1 py-3 text-sm">
+                      <dt className="label col-span-2">{p === "CNC" ? "Delivery" : "Intraday"}</dt>
+                      <dt className="text-muted">Shares</dt><dd className="num text-right">{fmtQty(x.qty)}</dd>
+                      <dt className="text-muted">Average price</dt><dd className="num text-right">₹{price(x.avg_price)}</dd>
+                      <dt className="text-muted">Profit / loss</dt><dd className={`num text-right ${pl >= 0 ? "text-bone" : "text-red"}`}>{signed(Math.round(pl))}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
+          </section>
+        </div>
+      </div>
+
+      <section aria-labelledby="orders-h">
+        <SectionTitle id="orders-h" action={<Link href="/market/portfolio" className="label hover:text-bone">All orders</Link>}>Your orders in {inst.code}</SectionTitle>
+        {!openOrders.length && !fills?.length ? (
+          <Empty title="No orders yet">Orders you place here show up in this list.</Empty>
+        ) : (
+          <ul className="divide-y divide-line border-y border-line">
+            {openOrders.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : "delivery"}</span></span>
+                <CancelOrder id={o.id!} />
+              </li>
+            ))}
+            {fills?.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span className="text-sm">
+                  <span className="label mr-2">Day {o.day}{o.filled_minute != null && ` · ${simTime(Number(o.filled_minute))}`}</span>
+                  {o.status === "filled"
+                    ? <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} at ₹{price(o.fill_price!)} · {inr(o.fill_price! * o.qty)}{o.reason === "square_off" && " · auto square-off"}</>
+                    : <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired" : "cancelled"}</span>}
+                </span>
+                {o.status === "filled" && !o.reason && <ShareTrade id={o.id} shared={!!o.shared_message_id} />}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

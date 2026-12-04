@@ -5,6 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { ButtonLink, Empty, Panel, SectionTitle, Tag } from "@/components/ui";
 import { fmtDate, CHALLENGE_LABEL } from "@/lib/format";
 import { LocalTime } from "@/components/local-time";
+import { getNow } from "@/lib/market/data";
+import { simTime } from "@/lib/market/clock";
+import { inr } from "@/lib/market/format";
 
 export const metadata = { title: "Dashboard" };
 
@@ -15,15 +18,15 @@ export default async function Dashboard() {
   if (own && !own.guide_seen_at) redirect("/guide"); // first sign-in: show the Member guide once
   const now = new Date().toISOString();
 
-  const [challenge, points, tasks, event, announcements, docs, conn, trading] = await Promise.all([
+  const [challenge, points, tasks, event, announcements, docs, market, snap] = await Promise.all([
     db.from("challenges").select("id, title, type, closes_at, max_points").lte("opens_at", now).gt("closes_at", now).order("closes_at").limit(1).maybeSingle(),
     db.from("member_points").select("total_points, week_points").eq("user_id", me.id).maybeSingle(),
     db.from("tasks").select("id, title, due_date, status, project_id, projects(name)").eq("assignee_id", me.id).neq("status", "done").order("due_date", { nullsFirst: false }).limit(5),
     db.from("events").select("id, title, starts_at, location, rsvps(user_id, status)").gt("ends_at", now).order("starts_at").limit(1).maybeSingle(),
     db.from("messages").select("id, body, created_at, channels!inner(kind)").eq("channels.kind", "announcements").is("parent_id", null).order("created_at", { ascending: false }).limit(3),
     db.from("documents").select("id, title, category, updated_at").eq("status", "published").order("updated_at", { ascending: false }).limit(4),
-    db.from("alpaca_connections").select("status, mode").eq("user_id", me.id).maybeSingle(),
-    db.from("app_settings").select("value").eq("key", "trading_enabled").maybeSingle(),
+    getNow(),
+    db.from("market_snapshots").select("day, net_worth").eq("user_id", me.id).order("day", { ascending: false }).limit(1).maybeSingle(),
   ]);
 
   const c = challenge.data;
@@ -145,16 +148,17 @@ export default async function Dashboard() {
       <section aria-labelledby="trading" className="border-t border-line pt-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 id="trading" className="label">Trading Lab · private to you</h2>
+            <h2 id="trading" className="label">Market replay · private to you</h2>
             <p className="mt-1">
-              {trading.data?.value !== true && !conn.data
-                ? "Paper trading opens once Alpaca approves the club’s connection."
-                : conn.data?.status === "connected"
-                  ? "Your paper account is connected."
-                  : "Connect your Alpaca paper account to start practising."}
+              {market.now.status === "unstarted" ? "The market opens soon. Everyone starts with the same practice money."
+                : market.now.status === "open" ? <>Open now: Day {market.now.day}, {simTime(market.now.minute)}.</>
+                : market.now.status === "paused" ? "Paused by the admins."
+                : market.now.status === "ended" ? "The replay has finished."
+                : <>Closed. Day {market.now.completed + 1} opens at 09:00 IST.</>}
+              {snap.data && <span className="text-muted"> Your net worth at the last close: <span className="num text-bone">{inr(Number(snap.data.net_worth))}</span>.</span>}
             </p>
           </div>
-          <ButtonLink href="/trading" variant="secondary" small>Open Trading Lab</ButtonLink>
+          <ButtonLink href="/market" variant="secondary" small>Open the market</ButtonLink>
         </div>
       </section>
     </div>

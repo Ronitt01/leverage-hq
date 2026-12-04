@@ -1,8 +1,8 @@
 # LEVERAGE × HQ
 
-The club's private web app: community chat, Knowledge Hub, Finance Skill League, projects, events, news and economic calendar, and a paper-trading lab. Built to the v1.1 doc pack.
+The club's private web app: community chat, Knowledge Hub, Finance Skill League, projects, events, news and economic calendar, and a market replay with practice money. Built to the v1.1 doc pack.
 
-Stack: Next.js 16 (App Router) on Vercel Hobby, Supabase Free (Postgres, Auth, Storage, Realtime), club Gmail over SMTP for email, Alpaca paper trading.
+Stack: Next.js 16 (App Router) on Vercel Hobby, Supabase Free (Postgres, Auth, Storage, Realtime), club Gmail over SMTP for email.
 
 ## Run it locally
 
@@ -40,7 +40,7 @@ Never run `npm run seed` against production.
 npm run typecheck
 npm run lint
 npm run build
-node "src/app/(app)/trading/_lib/rules.check.ts"
+node --no-warnings src/lib/market/market.check.ts
 node "src/app/(app)/league/scoring.check.mjs"
 node "src/app/(app)/news/rss.check.mjs"
 ```
@@ -84,14 +84,21 @@ Then sign in and add everyone else from **Admin → Members**. Share each initia
 2. In Vercel set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER` and `SMTP_FROM` to the club address, `SMTP_PASS` to the App Password.
 3. Gmail allows about 500 emails a day, plenty for a club. Members without an email address still get in-app notifications.
 
-### 5. Alpaca (Trading Lab)
+### 5. Market replay
 
-The Trading Lab is off for members until an admin ticks **Admin → Settings → Open the Trading Lab to members**. Only paper trading exists in the code; there is no live-trading path.
+The market replays real historical intraday prices with the names changed and prices scaled. Members only ever see "Day N", never dates, and the server never sends prices from later than the current market minute.
 
-- **Demo now (admins only):** create an Alpaca paper account, generate a paper API key, and set `ALPACA_DEMO_KEY_ID` and `ALPACA_DEMO_SECRET_KEY`. Admins can then connect "demo mode" on `/trading`. Don't give these keys to members.
-- **Members later:** register an OAuth app in Alpaca Connect with redirect URI `<APP_URL>/api/alpaca/callback`, wait for approval, then set `ALPACA_CLIENT_ID` and `ALPACA_CLIENT_SECRET` and open the switch. Each member then connects their own paper account; tokens are stored encrypted with `APP_ENCRYPTION_KEY`.
+1. **Build the data (offline, once).** The build scripts live in `market-data/`, which is gitignored on purpose: they and their `secret.json` (the real-name, multiplier and date mapping) must never be committed or uploaded. Output goes to `C:/tmp/leverage-data/out`.
+2. **Load it.** With the target project's keys in your environment (for production, `.env.production.local`):
 
-Keys go into `.env.local` or Vercel only, never into chat, code or commits.
+   ```powershell
+   node --env-file=.env.production.local scripts/market-load.mjs C:/tmp/leverage-data/out
+   ```
+
+   This upserts the instruments, daily bars, index and corporate actions, and uploads about 2,900 gzipped day files (~200 MB) to the private `market` storage bucket. Add `--skip-existing` to resume an interrupted upload. It never reads `secret.json`.
+3. **Start it.** An admin opens **Admin → Market**, picks the starting day and presses **Start the market**. Four trading days play every day at 09:00, 12:00, 15:00 and 18:00 IST. Pause and resume from the same page; rules and charges (seeded with Groww's rates) are editable there too.
+
+There is no cron job: each account settles when it's next touched (fills, 15:20 intraday square-off, loan interest, demergers, liquidation), and the leaderboard settles everyone when it's opened.
 
 ## Where things live
 
@@ -103,11 +110,11 @@ Keys go into `.env.local` or Vercel only, never into chat, code or commits.
 | Design tokens and UI kit (brand kit) | `src/app/globals.css`, `src/components/ui.tsx` |
 | Pages | `src/app/(app)/<section>/` |
 
-Roles: Super Admin and Admin manage everything; Group Leads run their group's projects; Content Editors publish to the Knowledge Hub; Trading Moderators see the rule-compliance review (never theses or balances); Members use everything else.
+Roles: Super Admin and Admin manage everything; Group Leads run their group's projects; Content Editors publish to the Knowledge Hub; Trading Moderators have no extra powers yet; Members use everything else.
 
 ## Not built yet
 
-- Trading seasons, leaderboard and scoring for the Trading Lab
+- Market stages 2 to 4: IPO board and grey market, futures, options with Greeks
 - Profile photos elsewhere in the app (the photo shows only on the member's own card; chat and lists show initials)
 - Document version history (replacing a file bumps the version and overwrites it)
 - Scheduled reminder emails for task due dates (needs a cron job)

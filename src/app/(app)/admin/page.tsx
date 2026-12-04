@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { getNow } from "@/lib/market/data";
+import { simTime } from "@/lib/market/clock";
 import { SectionTitle } from "@/components/ui";
 import { LocalTime } from "@/components/local-time";
 
@@ -7,13 +9,13 @@ export const metadata = { title: "Admin" };
 
 export default async function AdminOverview() {
   const db = await createClient();
-  const [members, deactivated, groups, review, unscored, settings, recent] = await Promise.all([
+  const [members, deactivated, groups, review, unscored, market, recent] = await Promise.all([
     db.from("profiles").select("id", { count: "exact", head: true }).eq("status", "active"),
     db.from("profiles").select("id", { count: "exact", head: true }).eq("status", "deactivated"),
     db.from("groups").select("id", { count: "exact", head: true }),
     db.from("documents").select("id", { count: "exact", head: true }).eq("status", "review"),
     db.from("submissions").select("id", { count: "exact", head: true }).eq("status", "submitted"),
-    db.from("app_settings").select("value").eq("key", "trading_enabled").maybeSingle(),
+    getNow(),
     db.from("audit_logs").select("id, action, created_at, profiles(display_name)").order("created_at", { ascending: false }).limit(6),
   ]);
 
@@ -40,12 +42,15 @@ export default async function AdminOverview() {
 
       <div className="grid gap-10 lg:grid-cols-2">
         <section>
-          <SectionTitle>Trading Lab</SectionTitle>
+          <SectionTitle>Market replay</SectionTitle>
           <p>
-            Members currently <strong>{settings.data?.value === true ? "can" : "cannot"}</strong> use the Trading Lab.
-            {settings.data?.value !== true && " Keep it closed until Alpaca approves the Connect application in writing."}
+            {market.now.status === "unstarted" ? "Not started yet. Members see a notice until you start it."
+              : market.now.status === "paused" ? <>Paused after Day {market.now.day}.</>
+              : market.now.status === "open" ? <>Open: Day {market.now.day}, {simTime(market.now.minute)}.</>
+              : market.now.status === "ended" ? "Finished: every loaded day has been played."
+              : <>Closed after Day {market.now.completed}. Reopens at 09:00 IST.</>}
           </p>
-          <Link href="/admin/settings" className="label mt-3 inline-block text-bone hover:text-orange">Change in settings</Link>
+          <Link href="/admin/market" className="label mt-3 inline-block text-bone hover:text-orange">Market controls</Link>
         </section>
         <section>
           <SectionTitle action={<Link href="/admin/audit" className="label hover:text-bone">Full log</Link>}>Recent admin activity</SectionTitle>
