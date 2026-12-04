@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { ROLE_LABEL, requireMe } from "@/lib/auth";
 import { BADGE_LABEL } from "@/lib/format";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { ActionForm } from "@/components/form";
+import { PhotoForm } from "./photo-form";
 import { changePassword, updateProfile } from "./actions";
 import { Field, Input, PageHeader, Panel, SectionTitle, Tag, Textarea } from "@/components/ui";
 import { MemberCard } from "@/components/member-card";
@@ -12,10 +13,13 @@ export const metadata: Metadata = { title: "Profile" };
 export default async function ProfilePage() {
   const me = await requireMe();
   const db = await createClient();
-  const [{ data: groups }, { data: badges }] = await Promise.all([
+  const admin = createAdminClient(); // photo_path isn't granted to members; the photo bucket is private
+  const [{ data: groups }, { data: badges }, { data: own }] = await Promise.all([
     db.from("group_members").select("groups(id, name)").eq("user_id", me.id),
     db.from("user_badges").select("badge, awarded_at").eq("user_id", me.id).order("awarded_at"),
+    admin.from("profiles").select("photo_path").eq("id", me.id).single(),
   ]);
+  const photo = own?.photo_path ? (await admin.storage.from("photos").createSignedUrl(own.photo_path, 3600)).data?.signedUrl : undefined;
   const groupNames = (groups ?? []).flatMap((g) => [g.groups ?? []].flat().map((x: { name: string }) => x.name)).sort();
 
   return (
@@ -53,7 +57,8 @@ export default async function ProfilePage() {
         </div>
 
         <div className="order-first flex h-fit flex-col gap-6 lg:order-none">
-        <MemberCard name={me.display_name} role={ROLE_LABEL[me.role]} username={me.username} />
+        <MemberCard name={me.display_name} role={ROLE_LABEL[me.role]} username={me.username} photo={photo} />
+        <PhotoForm hasPhoto={!!own?.photo_path} />
         <Panel as="div" className="flex flex-col gap-6">
           <dl className="flex flex-col gap-4">
             <div>

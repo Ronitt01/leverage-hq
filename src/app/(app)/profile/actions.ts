@@ -1,8 +1,50 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { loginEmail, requireMe } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { audit, run, str, type ActionState } from "@/lib/server";
+
+const PHOTO_MAX = 1024 * 1024; // the browser sends a 512 px JPEG, usually under 100 KB
+
+/** Sets the member's card photo. The browser has already cropped it square and re-encoded it as JPEG. */
+export async function uploadPhoto(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const file = fd.get("photo");
+    if (!(file instanceof File) || !file.size) throw new Error("Choose a photo first.");
+    if (file.size > PHOTO_MAX) throw new Error("That photo is too large. Try a smaller one.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new Error("That file isn’t a photo we can use. Try a JPEG, PNG or WebP.");
+
+    const admin = createAdminClient();
+    const path = `${me.id}/${Date.now()}.jpg`; // a new name each time, so no cache keeps showing the old photo
+    const up = await admin.storage.from("photos").upload(path, bytes, { contentType: "image/jpeg" });
+    if (up.error) throw new Error("Couldn’t upload the photo. Try again.");
+    const { data: old } = await admin.from("profiles").select("photo_path").eq("id", me.id).single();
+    const { error } = await admin.from("profiles").update({ photo_path: path }).eq("id", me.id);
+    if (error) {
+      await admin.storage.from("photos").remove([path]);
+      throw new Error("Couldn’t save the photo. Try again.");
+    }
+    if (old?.photo_path) await admin.storage.from("photos").remove([old.photo_path]);
+    revalidatePath("/profile");
+    return "Photo updated.";
+  });
+}
+
+export async function removePhoto(): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const admin = createAdminClient();
+    const { data } = await admin.from("profiles").select("photo_path").eq("id", me.id).single();
+    if (!data?.photo_path) return "No photo to remove.";
+    const { error } = await admin.from("profiles").update({ photo_path: null }).eq("id", me.id);
+    if (error) throw new Error("Couldn’t remove the photo. Try again.");
+    await admin.storage.from("photos").remove([data.photo_path]);
+    revalidatePath("/profile");
+    return "Photo removed.";
+  });
+}
 
 export async function updateProfile(_: ActionState, fd: FormData): Promise<ActionState> {
   return run(async () => {

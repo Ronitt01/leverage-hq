@@ -203,8 +203,11 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 // Card geometry for a 3:4 box (see the shader): the card is 1.28 × 1.82 units of a 2.5-unit-tall view.
 const CARD = { left: "15.87%", top: "13.6%", width: "68.27%", height: "72.8%" };
 
-/** A member's club card: the Leverage logo and their name over a foil card that reacts to the pointer. */
-export function MemberCard({ name, role, username }: { name: string; role: string; username: string }) {
+// The photo fills the triangle's inscribed circle (centre 0,0, radius 0.219), less a small gap: r = 0.205.
+const PHOTO = { left: "50%", top: `${((0.91 - 0.205) / 1.82) * 100}%`, width: `${(0.41 / 1.28) * 100}%` };
+
+/** A member's club card: the Leverage logo, their photo and name over a foil card that reacts to the pointer. */
+export function MemberCard({ name, role, username, photo }: { name: string; role: string; username: string; photo?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const face = useRef<HTMLDivElement>(null);
@@ -276,6 +279,10 @@ export function MemberCard({ name, role, username }: { name: string; role: strin
       <canvas ref={canvas} aria-hidden className={cx("absolute inset-0 size-full transition-opacity duration-300", live ? "opacity-100" : "opacity-0")} />
       <div ref={face} className="pointer-events-none absolute flex flex-col justify-between p-[7%] will-change-transform" style={CARD}>
         <Logo sub="" />
+        {photo && (
+          // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed URL; next/image would cache it past expiry
+          <img src={photo} alt={`Photo of ${name}`} className="absolute aspect-square -translate-x-1/2 rounded-full object-cover ring-1 ring-gold/50" style={PHOTO} />
+        )}
         <div className="min-w-0 [text-shadow:0_1px_3px_var(--color-night),0_0_8px_var(--color-night)]">{/* keeps the text legible over lit foil */}
           <p className="label text-gold">{role}</p>
           <p className="mt-1 font-display text-xl font-bold leading-tight break-words text-bone">{name}</p>
