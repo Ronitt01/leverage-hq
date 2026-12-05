@@ -17,7 +17,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           <h1 className="text-4xl md:text-6xl">Build the next generation of capitalists.</h1>
           <p className="mt-6 text-lg text-muted">Read, find the pattern, make the call.</p>
         </div>
-        <p className="label hidden md:block">Private club platform · US equities paper trading only</p>
+        <p className="label hidden md:block">Private club platform · Paper trading only, no real money</p>
       </section>
 
       <section className="flex items-center px-6 py-12 md:px-14">
