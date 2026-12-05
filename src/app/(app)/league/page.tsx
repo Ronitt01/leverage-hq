@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireMe, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { ButtonLink, Empty, PageHeader, SectionTitle, Tag, cx } from "@/components/ui";
+import { ButtonLink, Empty, Medal, SectionTitle, cx } from "@/components/ui";
 import { LocalTime } from "@/components/local-time";
 import { BADGE_LABEL, CHALLENGE_LABEL, fmtNum } from "@/lib/format";
 
@@ -41,44 +41,89 @@ export default async function LeaguePage() {
   const week = [...ppl].sort((a, b) => Number(b.week_points) - Number(a.week_points)).slice(0, 10);
   const season = [...ppl].sort((a, b) => Number(b.total_points) - Number(a.total_points)).slice(0, 10);
 
+  const meRow = ppl.find((p) => p.user_id === me.id);
+  const myTotal = Number(meRow?.total_points ?? 0);
+  const myRank = myTotal > 0 ? 1 + ppl.filter((p) => Number(p.total_points) > myTotal).length : null;
+  const [hero, ...more] = open;
+  const best = (id: string) => {
+    const sc = mine.filter((x) => x.challenge_id === id && x.status === "scored").map((x) => Number(x.final_score));
+    return sc.length ? fmtNum(Math.max(...sc)) : "–";
+  };
+  const daysLeft = (iso: string) => Math.max(0, Math.ceil((Date.parse(iso) - now) / 86_400_000));
+  const started = (id: string) => mine.some((x) => x.challenge_id === id);
+  const myBadges = new Set((badges.data ?? []).filter((b) => b.user_id === me.id).map((b) => b.badge as string));
+
   return (
-    <div className="flex flex-col gap-12">
-      <PageHeader eyebrow="Finance Skill League" title="Compete on judgment, not luck.">
-        {isAdmin(me) && <ButtonLink href="/league/manage" variant="secondary">Manage challenges</ButtonLink>}
-      </PageHeader>
+    <div className="flex flex-col gap-16">
+      <header className="flex flex-wrap items-end justify-between gap-6">
+        <div>
+          <p className="label mb-2">Skill League</p>
+          <h1 className="text-[2.25rem] leading-[1.05] md:text-[4rem] md:leading-none">Medals are struck, not given.</h1>
+        </div>
+        <div className="flex flex-wrap items-end gap-10">
+          <div><p className="label">Your rank</p><p className="mt-1.5 font-display text-[1.75rem] font-bold">{myRank ? `#${myRank}` : "Off the board"}</p></div>
+          <div><p className="label">Season points</p><p className="num mt-1.5 text-[1.75rem] font-bold">{fmtNum(myTotal)}</p></div>
+          {isAdmin(me) && <ButtonLink href="/league/manage" variant="secondary" small>Manage calls</ButtonLink>}
+        </div>
+      </header>
 
-      <section aria-labelledby="open">
-        <SectionTitle id="open">Open now</SectionTitle>
-        {open.length ? (
-          <ul className="grid gap-px border border-line bg-line md:grid-cols-2">
-            {open.map((c) => {
-              const s = status(c.id);
-              return (
-                <li key={c.id} className="flex flex-col gap-3 bg-night p-6 md:last:odd:col-span-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Tag>{CHALLENGE_LABEL[c.type]}</Tag>
-                    <Tag tone={s.tone}>{s.label}</Tag>
-                  </div>
-                  <h3 className="text-xl"><Link href={`/league/${c.id}`} className="hover:text-orange">{c.title}</Link></h3>
-                  <div className="mt-auto flex items-end justify-between gap-4 pt-2">
-                    <p className="text-sm text-muted">Closes <LocalTime iso={c.closes_at} /></p>
-                    <p className="text-right"><span className="num text-3xl font-bold text-orange">{c.max_points}</span> <span className="label">pts</span></p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <Empty title="No challenge is open right now">New challenges open every week. You’ll get a notification when the next one starts.</Empty>
-        )}
-      </section>
+      {hero ? (
+        <section aria-labelledby="featured" className="chamfer chamfer-lg relative -mt-6 overflow-hidden [--edge:var(--color-line)] [--fill:var(--color-raise)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/art/paddy-league.webp" alt="" aria-hidden className="absolute inset-0 hidden h-full w-full object-cover object-right md:block" />
+          <div aria-hidden className="absolute inset-0 hidden bg-linear-to-r from-raise from-34% via-raise/50 via-48% to-transparent to-60% md:block" />
+          <div className="relative flex max-w-lg flex-col gap-3.5 p-6 md:min-h-[440px] md:p-10">
+            <span className="label">Open now · closes <LocalTime iso={hero.closes_at} /></span>
+            <h2 id="featured" className="text-[1.75rem] leading-[1.1] md:text-[2.5rem] md:leading-[1.05]"><Link href={`/league/${hero.id}`} className="hover:text-orange">{hero.title}</Link></h2>
+            <p className="leading-relaxed text-muted">A {CHALLENGE_LABEL[hero.type]} round. Your best scored attempt counts toward the week and the season.</p>
+            <dl className="mt-2 flex gap-8">
+              <div className="flex flex-col-reverse"><dt className="label text-[0.6875rem]">Points</dt><dd className="num text-[1.75rem] font-bold">{hero.max_points}</dd></div>
+              <div className="flex flex-col-reverse"><dt className="label text-[0.6875rem]">Days left</dt><dd className="num text-[1.75rem] font-bold">{daysLeft(hero.closes_at)}</dd></div>
+              <div className="flex flex-col-reverse"><dt className="label text-[0.6875rem]">Your best</dt><dd className="num text-[1.75rem] font-bold">{best(hero.id)}</dd></div>
+            </dl>
+            <div className="mt-3"><ButtonLink href={`/league/${hero.id}`}>{started(hero.id) ? "Open the call" : `Pull the lever · ${hero.max_points} pts`}</ButtonLink></div>
+          </div>
+        </section>
+      ) : (
+        <Empty title="No call is open right now." action={upcoming[0] ? <span className="text-sm text-muted">Next: {upcoming[0].title}, opens <LocalTime iso={upcoming[0].opens_at} /></span> : undefined}>New calls open every week. You’ll get a notification when the next one starts.</Empty>
+      )}
 
-      <section aria-labelledby="leaderboard-title" id="leaderboard" className="scroll-mt-24">
-        <SectionTitle id="leaderboard-title">Leaderboard</SectionTitle>
-        <div className="grid gap-10 lg:grid-cols-2">
-          <Board title="This week" rows={week.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.week_points) }))} meId={me.id} />
-          <Board title="Season" rows={season.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.total_points) }))} meId={me.id} />
-          <div className="lg:col-span-2">
+      <div className="grid gap-16 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <section aria-labelledby="more">
+          <SectionTitle id="more">More calls</SectionTitle>
+          {more.length ? (
+            <ul className="border-t border-line">
+              {more.map((c) => {
+                const st = status(c.id);
+                return (
+                  <li key={c.id} className="border-b border-line">
+                    <Link href={`/league/${c.id}`} className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 py-4.5 hover:text-orange">
+                      <span className="font-display text-lg font-bold md:text-xl">{c.title}</span>
+                      <span className="num text-right text-lg font-bold md:text-xl">{c.max_points}</span>
+                      <span className="text-sm text-muted">{st.label === "Not started" ? <>Closes <LocalTime iso={c.closes_at} /></> : st.label}</span>
+                      <span className="label text-right text-[0.6875rem]">{CHALLENGE_LABEL[c.type]}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <Empty title="That’s the only call open." plate={null}>More open every week.</Empty>}
+        </section>
+
+        <section aria-labelledby="leaderboard-title" id="leaderboard" className="scroll-mt-24">
+          <SectionTitle id="leaderboard-title" action={<span className="label">This week</span>}>The board</SectionTitle>
+          <Board rows={week.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.week_points) }))} meId={me.id} />
+        </section>
+      </div>
+
+      <section aria-labelledby="season-title">
+        <SectionTitle id="season-title">Season book</SectionTitle>
+        <div className="grid gap-12 lg:grid-cols-2">
+          <div>
+            <h3 className="label mb-3">Members</h3>
+            <Board rows={season.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.total_points) }))} meId={me.id} />
+          </div>
+          <div>
             <h3 className="label mb-3">Groups · average per member</h3>
             {groups.data?.length ? (
               <table className="data-table">
@@ -94,11 +139,11 @@ export default async function LeaguePage() {
                   ))}
                 </tbody>
               </table>
-            ) : <Empty title="No groups yet" />}
+            ) : <Empty title="No groups yet." plate={null} />}
             <Link href="/market/leaderboard?view=groups" className="label mt-3 inline-block text-bone hover:text-orange">Groups in the market</Link>
           </div>
         </div>
-        <p className="mt-4 text-sm text-muted">Points count your best scored attempt per challenge. Group scores average every member, so group size gives no advantage.</p>
+        <p className="mt-4 text-sm text-muted">Points count your best scored attempt per call. Group scores average every member, so group size gives no advantage.</p>
       </section>
 
       {(upcoming.length > 0 || closed.length > 0) && (
@@ -118,23 +163,16 @@ export default async function LeaguePage() {
         </div>
       )}
 
-      <section aria-labelledby="badges" id="badges" className="scroll-mt-24">
-        <SectionTitle id="badges-title">Badges</SectionTitle>
-        <ul className="grid gap-px border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+      <section aria-labelledby="badges-title" id="badges" className="scroll-mt-24">
+        <SectionTitle id="badges-title" action={<Link href="/profile" className="label hover:text-bone">On your card</Link>}>The mint</SectionTitle>
+        <ul className="mt-6 grid grid-cols-2 gap-y-8 sm:grid-cols-4">
           {(Object.keys(BADGE_LABEL) as (keyof typeof BADGE_LABEL)[]).map((b) => {
-            const holders = (badges.data ?? []).filter((x) => x.badge === b);
+            const names = (badges.data ?? []).filter((x) => x.badge === b).map((h) => (h.user as unknown as { display_name: string } | null)?.display_name).filter(Boolean);
+            const mineB = myBadges.has(b);
             return (
-              <li key={b} className="bg-night p-5">
-                <p className="font-display text-lg font-semibold">{BADGE_LABEL[b]}</p>
-                {holders.length ? (
-                  <ul className="mt-2 text-sm">
-                    {holders.map((h) => (
-                      <li key={h.user_id} className={cx(h.user_id === me.id && "text-gold")}>
-                        {(h.user as unknown as { display_name: string } | null)?.display_name}{h.user_id === me.id && " (you)"}
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="mt-2 text-sm text-muted">Not awarded yet.</p>}
+              <li key={b} className="flex justify-center">
+                <Medal badge={b.replace("_", "-")} name={BADGE_LABEL[b]} earned={mineB} size={96}
+                  hint={mineB ? "Struck · yours" : names.length ? `Struck by ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""}` : "Not struck yet"} />
               </li>
             );
           })}
@@ -144,11 +182,10 @@ export default async function LeaguePage() {
   );
 }
 
-function Board({ title, rows, meId }: { title: string; rows: { id: string; name: string; pts: number }[]; meId: string }) {
+function Board({ rows, meId }: { rows: { id: string; name: string; pts: number }[]; meId: string }) {
   const scored = rows.filter((r) => r.pts > 0);
   return (
     <div>
-      <h3 className="label mb-3">{title}</h3>
       {scored.length ? (
         <table className="data-table">
           <thead><tr><th scope="col">Rank</th><th scope="col">Member</th><th scope="col" className="r">Pts</th></tr></thead>
@@ -166,7 +203,7 @@ function Board({ title, rows, meId }: { title: string; rows: { id: string; name:
             })}
           </tbody>
         </table>
-      ) : <Empty title="No points yet">Scores appear here once challenges are scored.</Empty>}
+      ) : <Empty title="Nobody is on the board yet." plate={null}>Scores land here once calls are scored.</Empty>}
     </div>
   );
 }

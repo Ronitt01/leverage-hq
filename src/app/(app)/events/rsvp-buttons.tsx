@@ -4,9 +4,9 @@ import { cx } from "@/components/ui";
 import { rsvp } from "./actions";
 
 const OPTIONS = [
-  { v: "going", l: "Going" },
+  { v: "going", l: "I’m in" },
   { v: "maybe", l: "Maybe" },
-  { v: "not_going", l: "Not going" },
+  { v: "not_going", l: "Can’t make it" },
 ];
 
 export function RsvpButtons({ eventId, current, full, title }: { eventId: string; current: string | null; full: boolean; title: string }) {

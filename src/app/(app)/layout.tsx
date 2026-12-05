@@ -1,6 +1,7 @@
 import { requireMe, isAdmin, ROLE_LABEL } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { UsageTracker } from "@/components/usage-tracker";
+import { PaddyGuide } from "@/components/paddy-guide";
 import { Shell } from "./shell";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
@@ -12,6 +13,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     <Shell me={{ id: me.id, name: me.display_name, role: ROLE_LABEL[me.role] }} unread={count ?? 0} showAdmin={showAdmin}>
       <UsageTracker />
       {children}
+      <PaddyGuide />
     </Shell>
   );
 }

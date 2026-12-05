@@ -72,7 +72,7 @@ export default async function ManageLeaguePage() {
         </section>
 
         <section aria-labelledby="award">
-          <SectionTitle id="award">Badges</SectionTitle>
+          <SectionTitle id="award">Strike a medal</SectionTitle>
           <Panel as="div">
             <ActionForm action={awardBadge} submit="Award badge">
               <Field label="Member" name="user_id">

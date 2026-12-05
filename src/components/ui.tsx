@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
+import { CardGlobe } from "./card-globe";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -28,7 +29,7 @@ export function Logo({ sub = "HQ", size = "md" }: { sub?: string; size?: "md" | 
       </span>
       {sub && (
         <span aria-hidden className={cx("label text-bone", lg ? "mt-6 text-sm" : "mt-4")}>
-          <span className="text-red">×</span> {sub}
+          <span className="text-ember">×</span> {sub}
         </span>
       )}
     </span>
@@ -41,9 +42,9 @@ const btn = (variant: BtnVariant, small?: boolean) =>
     "inline-flex items-center justify-center gap-2 font-display font-semibold uppercase tracking-[0.08em] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
     small ? "min-h-9 px-3 text-xs" : "min-h-11 px-5 text-sm",
     variant === "primary" && "chamfer chamfer-sm [--edge:var(--color-orange)] [--fill:var(--color-orange)] text-ink hover:[--fill:var(--color-bone)] hover:[--edge:var(--color-bone)]",
-    variant === "secondary" && "chamfer chamfer-sm text-bone hover:[--edge:var(--color-bone)]",
+    variant === "secondary" && "chamfer chamfer-sm [--edge:var(--color-ember)] text-bone hover:[--edge:var(--color-bone)]",
     variant === "ghost" && "text-muted hover:text-bone",
-    variant === "danger" && "chamfer chamfer-sm [--edge:var(--color-red)] [--fill:var(--color-red)] text-bone",
+    variant === "danger" && "chamfer chamfer-sm [--edge:var(--color-red-fill)] [--fill:var(--color-red-fill)] text-bone",
   );
 
 export function Button({ variant = "primary", small, className, ...p }: ComponentProps<"button"> & { variant?: BtnVariant; small?: boolean }) {
@@ -84,7 +85,7 @@ export function Panel({ className, children, as: As = "section", ...p }: { class
 export function SectionTitle({ children, action, id }: { children: ReactNode; action?: ReactNode; id?: string }) {
   return (
     <div className="rule-top mb-4 flex items-baseline justify-between gap-4">
-      <h2 id={id} className="text-xl">{children}</h2>
+      <h2 id={id} className="text-2xl md:text-[1.75rem]">{children}</h2>
       {action}
     </div>
   );
@@ -127,12 +128,107 @@ export function Notice({ tone, children }: { tone: "error" | "success" | "info";
   );
 }
 
-export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+/** Empty state: Paddy waiting on the lever beside the message, so an empty section still looks finished
+ *  and always says what to do next. Pass plate={null} for a text-only version in tight spaces. */
+export function Empty({ title, children, action, plate = "/art/paddy-empty.webp" }: { title: string; children?: ReactNode; action?: ReactNode; plate?: string | null }) {
   return (
-    <div className="border border-dashed border-line px-6 py-10 text-center">
-      <p className="font-display text-lg font-semibold">{title}</p>
-      {children && <p className="mx-auto mt-2 max-w-md text-sm text-muted">{children}</p>}
-      {action && <div className="mt-5 flex justify-center">{action}</div>}
+    <div className={cx("grid items-center gap-5 py-2", plate && "sm:grid-cols-[10.5rem_1fr] sm:gap-6")}>
+      {plate && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={plate} alt="" width={168} height={112} className="hidden h-28 w-42 object-cover sm:block" />
+      )}
+      <div>
+        <p className="font-display text-xl font-bold">{title}</p>
+        {children && <p className="mt-1.5 max-w-md text-sm text-muted">{children}</p>}
+        {action && <div className="mt-4 flex">{action}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Skill League medal: an engraved coin, struck gold once earned, a line engraving until then.
+ *  Art lives in /public/art/medal-<badge>.webp and medal-<badge>-open.webp (badge = research-master, ...). */
+export function Medal({ badge, name, hint, earned, size = 104 }: { badge: string; name: string; hint?: string; earned?: boolean; size?: number }) {
+  return (
+    <figure className="m-0 flex w-30 flex-col items-center text-center">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/art/medal-${badge}${earned ? "" : "-open"}.webp`} alt="" width={size} height={size} style={{ width: size, height: size }} />
+      <figcaption className="mt-3">
+        <span className={cx("block text-sm", earned ? "font-bold" : "font-medium")}>{name}</span>
+        <span className="mt-0.5 block text-xs text-muted">{hint ?? (earned ? "Struck" : "Not struck yet")}</span>
+        <span className="sr-only">{earned ? " (earned)" : " (not earned yet)"}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** Paddy on the lever: the Desk hero scene. A 3D render (scripts/paddy-3d) with the four flying coins as
+ *  separate layers, so they launch once on load and then drift. Sits behind the week's call, right-aligned. */
+const COINS = [
+  { left: "89.21%", top: "4.72%", width: "5.57%" },
+  { left: "82.57%", top: "11.94%", width: "4.86%" },
+  { left: "87.93%", top: "17.64%", width: "5.57%" },
+  { left: "81.79%", top: "26.94%", width: "7.57%" }
+];
+export function PaddyStage({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cx("pointer-events-none absolute inset-y-0 right-0 aspect-[1400/720]", className)}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/art/paddy-desk.webp" alt="" className="absolute inset-0 h-full w-full" />
+      {COINS.map((c, i) => (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={i} src={`/art/paddy-coin${i}.webp`} alt="" className="paddy-coin absolute" style={{ ...c, animationDelay: `${0.12 * i}s, ${1.1 + 0.12 * i}s` }} />
+      ))}
+    </div>
+  );
+}
+
+/** The member card's picture: give Paddy a lever long enough and he moves the world. He jumps on the long end and flings the Earth into the air; it falls back, slams the lever and flings him. The Earth turns all the while. Loops every 10 s. Reduced motion shows the still: the world in the air. */
+export function CardScene({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cx("pointer-events-none absolute inset-0 overflow-hidden", className)}>
+      {/* eslint-disable @next/next/no-img-element */}
+      <img src="/art/paddy-card.webp" alt="" className="card-still" />
+      <div className="card-scene">
+        <img src="/art/paddy-card-stage.webp" alt="" className="absolute inset-0 h-full w-full" />
+        <div className="card-rig">
+          <img src="/art/paddy-card-lever.webp" alt="" className="card-lever" />
+          <div className="card-up card-up-earth">
+            <div className="card-earth"><img src="/art/paddy-card-earth.webp" alt="" /><CardGlobe /></div>
+          </div>
+          <div className="card-up card-up-paddy">
+            <div className="card-paddy"><img src="/art/paddy-card-paddy.webp" alt="" /><img src="/art/paddy-card-paddy-up.webp" alt="" /></div>
+          </div>
+        </div>
+      </div>
+      {/* eslint-enable @next/next/no-img-element */}
+      <div className="card-beam" />
+    </div>
+  );
+}
+
+/** Split-flap numerals, like a departures board: for one standing number per screen (your position, your rank). */
+export function Flap({ value, className }: { value: string | number; className?: string }) {
+  const text = String(value);
+  return (
+    <span className={cx("num inline-flex gap-[0.06em] font-bold", className)} aria-label={text}>
+      {[...text].map((ch, i) => (
+        <span key={i} aria-hidden className="flap">{ch}</span>
+      ))}
+    </span>
+  );
+}
+
+/** Ticker tape of the day's biggest moves. Scrolls slowly; stops on hover and for reduced motion. */
+export function Tape({ items }: { items: { code: string; change: number }[] }) {
+  const row = items.map((it) => (
+    <span key={it.code} className="whitespace-nowrap">
+      {it.code} <span className={it.change >= 0 ? "text-bone" : "text-red"}>{it.change >= 0 ? "▲" : "▼"} {Math.abs(it.change).toFixed(2)}%</span>
+    </span>
+  ));
+  return (
+    <div className="tape" role="marquee" aria-label="Biggest moves on the floor today">
+      <div className="tape-track">{row}{row}</div>
     </div>
   );
 }

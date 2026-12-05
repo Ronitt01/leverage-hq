@@ -37,8 +37,10 @@ export async function submitChallenge(challengeId: string, _: ActionState, fd: F
     if (now < Date.parse(c.opens_at)) throw new Error("This challenge is not open yet.");
     if (now >= Date.parse(c.closes_at)) throw new Error("This challenge has closed. Late submissions are not accepted.");
 
-    const { count } = await db.from("submissions").select("id", { count: "exact", head: true }).eq("challenge_id", c.id).eq("user_id", me.id);
-    const used = count ?? 0;
+    const { data: prior } = await db.from("submissions").select("final_score").eq("challenge_id", c.id).eq("user_id", me.id);
+    const used = prior?.length ?? 0;
+    // full marks can't be beaten, so another attempt would only be a free look at the questions
+    if (prior?.some((p) => p.final_score != null && Number(p.final_score) >= c.max_points)) throw new Error("You already scored full marks on this call. No more attempts needed.");
     if (used >= c.max_attempts) throw new Error(`You have used all ${c.max_attempts} attempt${c.max_attempts > 1 ? "s" : ""}.`);
 
     const { data: qs } = await db.from("questions").select("id, kind, correct, tolerance, points, options").eq("challenge_id", c.id);

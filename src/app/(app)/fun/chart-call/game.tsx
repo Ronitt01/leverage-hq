@@ -56,7 +56,7 @@ export function ChartCallGame({ items, result }: { items: Item[]; result: { pick
                   {(["up", "down"] as const).map((c) => (
                     <button key={c} type="button" aria-pressed={picks[i] === c} onClick={() => setPicks((p) => p.map((x, j) => (j === i ? c : x)))}
                       className={cx("min-h-11 border font-display text-sm font-semibold uppercase tracking-[0.08em] transition-colors duration-150",
-                        picks[i] === c ? (c === "up" ? "border-bone bg-bone text-ink" : "border-red bg-red text-bone") : "border-line text-muted hover:text-bone")}>
+                        picks[i] === c ? (c === "up" ? "border-bone bg-bone text-ink" : "border-red-fill bg-red-fill text-bone") : "border-line text-muted hover:text-bone")}>
                       {c === "up" ? "Higher ▲" : "Lower ▼"}
                     </button>
                   ))}

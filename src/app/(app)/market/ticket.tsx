@@ -17,7 +17,7 @@ export function Toggle<T extends string>({ legend, name, value, options, onChang
       <div className="grid grid-flow-col auto-cols-fr border border-line">
         {options.map(([v, l]) => (
           <label key={v} className={cx("flex min-h-11 cursor-pointer items-center justify-center px-2 text-center font-display text-sm font-semibold uppercase tracking-[0.08em] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-orange",
-            value === v ? (v === "sell" ? "bg-red text-bone" : "bg-orange text-ink") : "text-muted hover:text-bone")}>
+            value === v ? (v === "sell" ? "bg-red-fill text-bone" : "bg-orange text-ink") : "text-muted hover:text-bone")}>
             <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} className="sr-only" />
             {l}
           </label>

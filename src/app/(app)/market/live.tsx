@@ -57,15 +57,15 @@ export function MarketBar() {
   useEffect(() => { tabsRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const now = live?.now;
   const idx = live?.index;
-  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "Leaderboard" }, { href: "/market/takeovers", label: "Takeovers", soon: true }, { href: "/market/deals", label: "Deal room", soon: true }, { href: "/market/tycoon", label: "Tycoon", soon: true }];
+  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "The board" }, { href: "/market/takeovers", label: "Takeovers", soon: true }, { href: "/market/deals", label: "Deal room", soon: true }, { href: "/market/tycoon", label: "Tycoon", soon: true }];
   return (
-    <div className="mb-8 border-b border-line">
+    <div className="mb-10 border-b border-line">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 pb-4">
         <div>
-          <p className="label">Market replay</p>
-          <p className="mt-1 flex items-baseline gap-3 font-display text-2xl font-bold md:text-3xl">
+          <p className="label">The floor · Market replay</p>
+          <p className="mt-2 flex items-baseline gap-3 font-display text-3xl font-bold md:text-[2.5rem] md:leading-none">
             <span>{now && now.day >= 1 ? `Day ${now.day}` : "Day —"}</span>
-            {now?.status === "open" && <span className="num text-orange">{simTime(now.minute)}</span>}
+            {now?.status === "open" && <><span aria-hidden className="text-muted">·</span><span className="num">{simTime(now.minute)}</span></>}
           </p>
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
@@ -75,7 +75,7 @@ export function MarketBar() {
               <span aria-hidden className={cx("size-2 rounded-full", now?.status === "open" ? "bg-orange motion-safe:animate-pulse" : "bg-muted")} />
               {now ? STATUS[now.status] : "…"}
               {now?.nextChange && now.status !== "open" && <span className="text-sm text-muted">· opens in {until(live?.left ?? null)}</span>}
-              {now?.status === "open" && now.nextChange && <span className="text-sm text-muted">· day ends in {until(live?.left ?? null)}</span>}
+              {now?.status === "open" && now.nextChange && <span className="text-sm text-muted">· closing bell in {until(live?.left ?? null)}</span>}
             </dd>
           </div>
           <div>
@@ -99,7 +99,7 @@ export function MarketBar() {
           const on = t.href === "/market" ? path === "/market" || /^\/market\/(?!(portfolio|leaderboard|ipo|fo|takeovers|deals|tycoon)(\/|$))/.test(path) : path === t.href || path.startsWith(`${t.href}/`);
           return (
             <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}
-              className={cx("-mb-px shrink-0 border-b-2 px-2 py-2.5 font-display text-[13px] font-semibold uppercase tracking-[0.04em] sm:px-3 sm:text-sm sm:tracking-[0.08em]", on ? "border-orange text-orange" : "border-transparent text-muted hover:text-bone")}>
+              className={cx("-mb-px shrink-0 border-b-2 px-2 py-2.5 font-display text-[13px] font-semibold uppercase tracking-[0.04em] sm:px-3 sm:text-sm sm:tracking-[0.08em]", on ? "border-orange text-bone" : "border-transparent text-muted hover:text-bone")}>
               {t.label}{"soon" in t && !GAMES_OPEN && <span className="ml-1.5 text-[10px] text-muted">Soon</span>}
             </Link>
           );

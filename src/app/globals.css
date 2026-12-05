@@ -2,8 +2,11 @@
 
 /*
   Leverage brand kit, screen theme: Night background, Bone text, Orange + Gold accents.
-  Brand colours only. "muted", "line" and "raise" are mixes of Bone into Night for hierarchy:
-  the kit's Grey (#5A5753) fails contrast on Night, so screen secondary text uses "muted".
+  Ember (#9a6a4a) is the warm clay between Orange and Night. It tints every neutral below
+  (muted, line, line-strong, raise), so greys read warm next to the orange, and it is used
+  on its own for small marks: the × in the logo, empty medal outlines, link underlines.
+  Its lighter shade, ember-text, colours every .label, so the warmth is visible on every screen.
+  The kit's Grey (#5A5753) fails contrast on Night, so screen secondary text uses "muted".
 */
 @theme {
   --color-orange: #f2620f;
@@ -11,12 +14,19 @@
   --color-ink: #111111;
   --color-night: #0e0d0c;
   --color-gold: #f0cf98;
-  --color-red: #da0e29;
+  --color-ember: #9a6a4a;
+  --color-ember-text: #c9986f;   /* labels: every small uppercase Chakra line, 7.6:1 on Night */
+  /* Red for text and lines on Night (4.85:1). The print kit red (#da0e29) is only 3.8:1 on Night,
+     so it is kept as red-fill for solid blocks with Bone text on top. */
+  --color-red: #e1475a;
+  --color-red-fill: #da0e29;
   --color-grey: #5a5753;
   --color-hairline: #d9d5cc;
-  --color-muted: color-mix(in srgb, #f5f3ef 62%, #0e0d0c);
-  --color-line: color-mix(in srgb, #f5f3ef 16%, #0e0d0c);
-  --color-raise: color-mix(in srgb, #f5f3ef 5%, #0e0d0c);
+  --color-muted: #a6998e;        /* secondary text, 7.0:1 on Night */
+  --color-line: #30231b;         /* dividers and panel edges */
+  --color-raise: #181410;        /* raised surfaces, skeletons */
+  /* Borders of things you type into or press: 3.8:1 on Night (line is too faint for inputs). */
+  --color-line-strong: #826a59;
 
   --font-display: var(--font-chakra), "Arial Narrow", sans-serif;
   --font-body: var(--font-hanken), Arial, sans-serif;
@@ -51,6 +61,18 @@
     outline: 2px solid var(--color-orange);
     outline-offset: 2px;
   }
+  /* Fine film grain over every screen, matching the Leverage plates. Pointer-transparent. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0.07;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  @media print { body::after { display: none; } }
   ::selection {
     background: var(--color-orange);
     color: var(--color-ink);
@@ -73,7 +95,7 @@
     font-size: var(--text-label);
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--color-muted);
+    color: var(--color-ember-text);
   }
   .num {
     font-family: var(--font-display);
@@ -100,27 +122,123 @@
     clip-path: polygon(0 0, calc(100% - var(--cut) + 0.4px) 0, 100% calc(var(--cut) - 0.4px), 100% 100%, calc(var(--cut) - 0.4px) 100%, 0 calc(100% - var(--cut) + 0.4px));
   }
   .chamfer-sm { --cut: 8px; }
+  .chamfer-lg { --cut: 24px; }
 
-  /* orange 2pt-style rule above section headings */
+  /* Orange tick above section headings: a 16px mark, not a full-width rule,
+     so a page with many sections does not turn into stacked orange lines. */
   .rule-top {
-    border-top: 2px solid var(--color-orange);
-    padding-top: 0.75rem;
+    position: relative;
+    padding-top: 0.875rem;
+  }
+  .rule-top::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1rem;
+    height: 2px;
+    background: var(--color-orange);
   }
 
   .field {
     width: 100%;
     background: var(--color-night);
     color: var(--color-bone);
-    border: 1px solid var(--color-line);
+    border: 1px solid var(--color-line-strong);
     padding: 0.625rem 0.75rem;
     min-height: 2.75rem;
     transition: border-color 150ms;
   }
-  .field:hover { border-color: var(--color-muted); }
+  .field:hover { border-color: var(--color-bone); }
   .field:focus-visible { outline: 2px solid var(--color-orange); outline-offset: 0; border-color: var(--color-orange); }
-  .field::placeholder { color: color-mix(in srgb, #f5f3ef 40%, #0e0d0c); }
+  .field::placeholder { color: #8a7d73; }
   .field[aria-invalid="true"] { border-color: var(--color-red); }
   select.field { appearance: none; background-image: none; padding-right: 2rem; }
+
+  /* Accountant's double rule: under a total, and only under a total. */
+  .ledger-total { border-bottom: 3px double var(--color-line-strong); }
+
+  /* Split-flap tile: one character per tile, a hairline where the flaps meet. */
+  .flap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 0.78em;
+    height: 1.12em;
+    border: 1px solid var(--color-line);
+    border-radius: 4px;
+    background: linear-gradient(#211a14 0 49.5%, var(--color-night) 49.5% 50.5%, var(--color-raise) 50.5%);
+    box-shadow: inset 0 1px 0 rgb(255 240 220 / 0.06);
+  }
+
+  /* Ticker tape: biggest moves of the day, one slow loop. */
+  .tape {
+    overflow: hidden;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-raise);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 0.8125rem;
+    letter-spacing: 0.04em;
+    color: var(--color-ember-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .tape-track { display: flex; gap: 2.25rem; width: max-content; padding: 0.7rem 0; animation: tape 60s linear infinite; }
+  .tape:hover .tape-track { animation-play-state: paused; }
+  @keyframes tape { to { transform: translateX(-50%); } }
+  @media (prefers-reduced-motion: reduce) { .tape-track { animation: none; } }
+
+  /* Paddy's coins: launched once from the stack, then a slow drift. Off for reduced motion. */
+  .paddy-coin { animation: paddy-launch 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both, paddy-bob 5s ease-in-out infinite; }
+  @keyframes paddy-launch { from { transform: translate(-30%, 120%) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes paddy-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-4px) rotate(6deg); } }
+  @media (prefers-reduced-motion: reduce) { .paddy-coin { animation: none; } }
+  /* member card scene: a lever long enough to move the world */
+  .card-scene{position:absolute;inset:0;animation:card-strike 2.2s cubic-bezier(.3,.1,.2,1) both}
+  @keyframes card-strike{0%{filter:brightness(0)}14%{filter:brightness(.18)}24%{filter:brightness(1.45) saturate(.75)}36%{filter:brightness(.9)}100%{filter:brightness(1)}}
+  .card-rig,.card-up{position:absolute;inset:0;animation-duration:10s;animation-delay:1.4s;animation-iteration-count:infinite;animation-fill-mode:both}
+  .card-rig{transform-origin:65.132% 57.895%;animation-name:card-tilt}
+  .card-up{animation-name:card-untilt}
+  .card-up-earth{transform-origin:76.974% 57.325%}
+  .card-up-paddy{transform-origin:11.513% 57.610%}
+  @keyframes card-tilt{0%,24%{transform:rotate(14deg);animation-timing-function:cubic-bezier(.25,.9,.35,1)}28%{transform:rotate(-15.8deg)}31%{transform:rotate(-12.6deg)}34%,70%{transform:rotate(-14deg);animation-timing-function:cubic-bezier(.3,.9,.4,1)}73%{transform:rotate(16.2deg)}76%{transform:rotate(12.8deg)}79%,100%{transform:rotate(14deg)}}
+  @keyframes card-untilt{0%,24%{transform:rotate(-14deg);animation-timing-function:cubic-bezier(.25,.9,.35,1)}28%{transform:rotate(15.8deg)}31%{transform:rotate(12.6deg)}34%,70%{transform:rotate(14deg);animation-timing-function:cubic-bezier(.3,.9,.4,1)}73%{transform:rotate(-16.2deg)}76%{transform:rotate(-12.8deg)}79%,100%{transform:rotate(-14deg)}}
+  .card-lever{position:absolute;left:3.500%;top:57.250%;width:76.500%}
+  .card-earth{position:absolute;left:53.500%;top:29.833%;width:46.875%;aspect-ratio:1;animation:card-fling 10s 1.4s infinite both}
+  .card-earth img,.card-earth canvas{position:absolute;inset:0;width:100%;height:100%}
+  .card-earth canvas{opacity:0}
+  @keyframes card-fling{0%,24%{transform:none;animation-timing-function:cubic-bezier(.12,.75,.35,1)}44%{transform:translateY(-55%)}56%{transform:translateY(-58%);animation-timing-function:cubic-bezier(.6,0,.9,.5)}70%{transform:none}72.5%{transform:translateY(-2.5%)}75%,100%{transform:none}}
+  .card-paddy{position:absolute;left:0.000%;top:42.583%;width:24.000%;transform-origin:48.0% 96%;animation:card-hop 10s 1.4s infinite both}
+  .card-paddy img{display:block;width:100%}
+  .card-paddy img+img{position:absolute;inset:0;opacity:0;animation:card-look 10s 1.4s infinite both}
+  @keyframes card-look{0%,25%{opacity:0}27%,66%{opacity:1}68%,100%{opacity:0}}
+  @keyframes card-hop{0%,8%{transform:none}11%{transform:scale(1.12,.86)}13%{transform:translateY(-10%) scale(.9,1.12);animation-timing-function:cubic-bezier(.2,.7,.4,1)}19%{transform:translateY(-90%) scale(.97,1.04);animation-timing-function:cubic-bezier(.6,0,1,.6)}24%{transform:translateY(0) scale(.88,1.12)}25.6%{transform:scale(1.22,.78)}28%{transform:scale(.94,1.07)}31%,46%{transform:none}48%{transform:translateY(-12%) scale(.97,1.04)}50%{transform:scale(1.05,.95)}52%{transform:translateY(-8%)}54%,70%{transform:none;animation-timing-function:cubic-bezier(.15,.8,.35,1)}78%{transform:translateY(-150%) rotate(-200deg);animation-timing-function:cubic-bezier(.6,0,.9,.6)}85%{transform:translateY(0) rotate(-360deg) scale(.9,1.1)}86.6%{transform:rotate(-360deg) scale(1.2,.8)}89%{transform:rotate(-360deg) scale(.96,1.05)}92%,100%{transform:rotate(-360deg)}}
+  .card-beam{position:absolute;left:0;top:0;width:100%;height:70%;pointer-events:none;mix-blend-mode:screen;clip-path:polygon(9% 0,15% 0,29% 100%,0 100%);background:linear-gradient(to bottom,rgba(240,202,129,.02),rgba(240,202,129,.10) 75%,rgba(240,202,129,0));animation:card-in 1s 1s both,card-breathe 7s 2s ease-in-out infinite}
+  @keyframes card-in{from{opacity:0}to{opacity:1}}
+  @keyframes card-breathe{0%,100%{opacity:1}50%{opacity:.6}}
+  .card-still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+  @media (prefers-reduced-motion: reduce){.card-scene{display:none}.card-still{display:block}.card-beam{animation:none}}
+  /* Paddy the guide */
+  .guide{position:fixed;right:32px;bottom:0;z-index:40;display:flex;align-items:flex-end;gap:10px;pointer-events:none;font-family:var(--font-body)}
+  .guide > *{pointer-events:auto}
+  .guide-edge{position:relative;width:300px;margin-bottom:70px;background:#826a59;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));animation:guide-pop .4s cubic-bezier(.2,.9,.3,1.25) both}
+  .guide-bubble{margin:1px;background:#181410;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));padding:14px 16px 6px;display:flex;flex-direction:column;gap:6px}
+  .guide-tail{position:absolute;right:-9px;bottom:22px;width:10px;height:14px;background:#826a59;clip-path:polygon(0 0,100% 50%,0 100%)}
+  .guide-kind{font-family:var(--font-display);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#c9986f}
+  .guide-text{margin:0;font-size:15px;line-height:1.45;color:#f5f3ef}
+  .guide-row{display:flex;justify-content:space-between;align-items:center;margin:0 -8px}
+  .guide-btn{min-height:44px;padding:0 8px;background:none;border:0;color:#a6998e;font-family:var(--font-display);font-weight:600;font-size:12px;letter-spacing:.08em;cursor:pointer}
+  .guide-btn:hover{color:#f5f3ef}
+  .guide-paddy{position:relative;width:130px;height:103px;overflow:hidden;padding:0;border:0;background:none;cursor:pointer}
+  .guide-paddy img{position:absolute;left:0;bottom:-24px;width:130px;animation:guide-bob 4.5s ease-in-out infinite;transition:bottom .45s cubic-bezier(.3,.8,.3,1)}
+  .guide-paddy img+img{opacity:0;animation:guide-bob 4.5s ease-in-out infinite,guide-glance 9s ease-in-out infinite}
+  .guide-tucked .guide-paddy img{bottom:-103px}
+  @keyframes guide-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+  @keyframes guide-glance{0%,40%,100%{opacity:0}46%,88%{opacity:1}}
+  @keyframes guide-pop{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){.guide-paddy img,.guide-paddy img+img,.guide-edge{animation:none;transition:none}}
+  @media (max-width: 767px) { .guide { bottom: calc(61px + env(safe-area-inset-bottom)); } }
+  @media (max-width: 640px) { .guide { right: 12px; } .guide-edge { width: 220px; margin-bottom: 58px; } .guide-text { font-size: 14px; } .guide-paddy { width: 104px; height: 83px; } .guide-paddy img { width: 104px; bottom: -19px; } .guide-tucked .guide-paddy img { bottom: -83px; } }
 
   .data-table { width: 100%; border-collapse: collapse; }
   .data-table th {

@@ -5,7 +5,7 @@ import { Avatar, Empty, Tag, cx } from "@/components/ui";
 import { leaderboard } from "@/lib/market/engine";
 import { inr, pct, signed } from "@/lib/market/format";
 
-export const metadata = { title: "Leaderboard · Market" };
+export const metadata = { title: "The board · Market" };
 
 const PERIODS = { week: "This week", month: "This month", all: "All time" } as const;
 type Period = keyof typeof PERIODS;
@@ -48,7 +48,7 @@ export default async function Leaderboard({ searchParams }: PageProps<"/market/l
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl">Leaderboard</h1>
+          <h1 className="text-2xl md:text-3xl">The board</h1>
           <p className="mt-1 max-w-2xl text-muted">
             {byGroup
               ? `Groups ranked by their members’ average growth ${period === "week" ? "since Monday" : period === "month" ? "since the 1st" : "since the start"}. Every member counts, and anyone who hasn’t traded counts as 0%, so get your whole group playing.`

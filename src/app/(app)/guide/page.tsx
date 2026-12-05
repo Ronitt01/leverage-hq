@@ -8,9 +8,9 @@ export const metadata = { title: "Member guide" };
 
 const WEEK = [
   { when: "Day 1", title: "Make your card", text: "Set your password, write a bio and add your photo.", href: "/profile", cta: "Open Profile" },
-  { when: "Every visit", title: "Check the Dashboard", text: "Announcements, the open challenge, your points, tasks and the next event.", href: "/", cta: "Open Dashboard" },
+  { when: "Every visit", title: "Check the Desk", text: "This week’s call, your position, your book of tasks, the tape and the next bell.", href: "/", cta: "Open the Desk" },
   { when: "Every day", title: "Talk to the club", text: "Chat in the general channel and your group’s private channel.", href: "/community", cta: "Open Community" },
-  { when: "Every week", title: "Play the Skill League", text: "Answer the weekly challenge before it closes and climb the leaderboard.", href: "/league", cta: "Open Skill League" },
+  { when: "Every week", title: "Play the Skill League", text: "Pull the lever on the weekly call before it closes and climb the board.", href: "/league", cta: "Open Skill League" },
   { when: "Every day", title: "Trade the market", text: "Trade stocks, IPOs, futures and options in a replayed market with practice money, and climb the leaderboard.", href: "/market", cta: "Open the market" },
 ];
 
@@ -37,11 +37,11 @@ const VISIBILITY = [
 
 const FAQ = [
   ["I forgot my password", "Ask a club admin. They set a new starting password, and you change it on your Profile."],
-  ["How do I know when something’s new?", "Watch Notifications in the menu. You’re told about announcements, new challenges and events, @mentions, scores, badges and tasks given to you. Click one to jump to it."],
+  ["How do I know when something’s new?", "Watch Notifications in the menu. You’re told about announcements, new calls and events, @mentions, scores, medals and tasks given to you. Click one to jump to it."],
   ["I can’t see my group’s channel", "Group channels show up once an admin adds you to the group. Ask a club admin which group you’re in."],
-  ["Who gives me tasks?", "Admins and group leads assign tasks in Projects. You’ll get a notification, and the task shows on your Dashboard."],
+  ["Who gives me tasks?", "Admins and group leads assign tasks in Projects. You’ll get a notification, and the task lands in Your book on the Desk."],
   ["Why can’t I post in Announcements?", "It’s for admins, so club news doesn’t get buried. Chat in the general channel or your group’s channel instead."],
-  ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each challenge; there’s a new one most weeks."],
+  ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each call; there’s a new one most weeks."],
   ["Is the trading real?", "No. The market replays real past prices with the company names changed and the prices scaled, so nobody can look up what happens next. All the money is practice money."],
   ["Why did my intraday trade close by itself?", "Intraday positions close automatically at 15:20 market time, with a ₹50 + GST fee, just like at a real broker. Use Delivery to hold overnight."],
 ];
@@ -50,7 +50,7 @@ const ADMIN = [
   ["Members", "Add one member, or many at once with Add many: paste one name per line and the app makes IDs and passwords you can download as a CSV. Share each password privately; members then change it on their Profile."],
   ["Roles", "Change a role straight from the members list: pick it and press Save. Only a Super Admin can make or change admins, and there’s always at least one Super Admin."],
   ["Groups", "Create groups and add members to them. Each group gets a private channel only its members and the admins can see."],
-  ["Content", "Post announcements, publish to the Knowledge Hub, create events and Skill League challenges, and score written answers with feedback."],
+  ["Content", "Post announcements, publish to the Knowledge Hub, create events and Skill League calls, and score written answers with feedback."],
   ["Projects", "Create projects and assign tasks. Members can only move tasks given to them."],
   ["News", "Headlines refresh every 30 minutes and the calendar every 4 hours. Press Refresh now on News & Calendar to fetch them sooner."],
   ["Market", "Start, pause or resume the replay on Admin → Market. Everyone starts with the same practice money when it begins."],
@@ -67,7 +67,7 @@ export default async function Guide() {
   ]);
   const firstVisit = !own.data?.guide_seen_at;
   if (firstVisit) {
-    // remember the visit after responding, so the Dashboard stops sending them here
+    // remember the visit after responding, so the Desk stops sending them here
     after(async () => { await admin.from("profiles").update({ guide_seen_at: new Date().toISOString() }).eq("id", me.id).is("guide_seen_at", null); });
   }
 
@@ -84,7 +84,7 @@ export default async function Guide() {
     <div className="flex flex-col gap-12">
       <PageHeader eyebrow="Start here" title={firstVisit ? `Welcome to the club, ${first}.` : "How Leverage HQ works"}>
         <p className="max-w-2xl text-lg text-muted">
-          Leverage HQ is the club’s private website: chat, weekly challenges, projects, events and a practice stock market.
+          Leverage HQ is the club’s private website: chat, weekly calls, projects, events and a practice stock market.
           {firstVisit ? " Here’s how it works. You can come back to this guide any time from Member guide in the menu." : " Here’s everything you need to find your way around."}
         </p>
       </PageHeader>
@@ -210,7 +210,7 @@ export default async function Guide() {
       </div>
 
       <div className="flex flex-wrap items-center gap-4 border-t border-line pt-8">
-        <ButtonLink href="/">Go to your Dashboard</ButtonLink>
+        <ButtonLink href="/">Go to the Desk</ButtonLink>
         {left > 0 && <ButtonLink href="/profile" variant="secondary">Finish your profile</ButtonLink>}
       </div>
     </div>

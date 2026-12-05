@@ -27,7 +27,8 @@ export default async function ChallengePage({ params }: PageProps<"/league/[id]"
   const isOpen = Date.parse(c.opens_at) <= now && Date.parse(c.closes_at) > now;
   const isClosed = Date.parse(c.closes_at) <= now;
   const attempts = subs ?? [];
-  const left = c.max_attempts - attempts.length;
+  const perfect = attempts.some((s) => s.final_score != null && Number(s.final_score) >= c.max_points);
+  const left = perfect ? 0 : c.max_attempts - attempts.length; // full marks closes the call for you
 
   // correct answers are only read (service role) once the challenge has closed
   const correct: Record<string, unknown> = {};
@@ -67,7 +68,7 @@ export default async function ChallengePage({ params }: PageProps<"/league/[id]"
             {!isOpen ? (
               <Notice tone="info">{isClosed ? "This challenge has closed. Late submissions are not accepted." : "This challenge isn’t open yet. Come back when it opens."}</Notice>
             ) : left <= 0 ? (
-              <Notice tone="info">You’ve used all your attempts. Your scores are listed alongside.</Notice>
+              <Notice tone="info">{perfect ? "Full marks. Nothing left to win here, so this call is done for you." : "You’ve used all your attempts. Your scores are listed alongside."}</Notice>
             ) : (
               <ActionForm action={submitChallenge.bind(null, c.id)} submit="Submit answers" className="flex flex-col gap-8">
                 {questions.map((q, i) => <QuestionInput key={q.id} q={q} n={i + 1} />)}
