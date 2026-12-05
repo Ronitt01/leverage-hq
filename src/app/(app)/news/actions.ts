@@ -1,5 +1,5 @@
 "use server";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { audit, need, run, str, type ActionState } from "@/lib/server";
@@ -29,5 +29,14 @@ export async function deleteNewsLink(id: string): Promise<ActionState> {
     if (error) throw new Error("Could not delete the link.");
     await audit(me.id, "news_link.delete", { type: "news_link", id });
     revalidatePath("/news");
+  });
+}
+
+/** Fetches the calendar and headlines again now instead of waiting for the 4-hour refresh. */
+export async function refreshFeeds(): Promise<ActionState> {
+  return run(async () => {
+    await requireRole();
+    updateTag("news-feeds");
+    return "Calendar and headlines refreshed.";
   });
 }

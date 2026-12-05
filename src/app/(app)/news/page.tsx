@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Button, Empty, Field, Input, Notice, PageHeader, Panel, SectionTitle, Select, Tag } from "@/components/ui";
 import { ActionForm } from "@/components/form";
 import { LocalTime } from "@/components/local-time";
-import { addNewsLink, deleteNewsLink } from "./actions";
+import { addNewsLink, deleteNewsLink, refreshFeeds } from "./actions";
 import { parseRss, type Headline } from "./rss";
 
 export const metadata = { title: "News & Calendar" };
@@ -17,13 +17,15 @@ const FEEDS = [
 // generic client name only; CNBC rejects requests without a browser-like agent
 const HEADERS = { "User-Agent": "Mozilla/5.0 LeverageHQ" };
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "CNY", "All"];
+// Feeds refresh every 4 hours (admins can force it); the tag lets the "Refresh now" action expire both.
+const FEED_CACHE = { revalidate: 4 * 60 * 60, tags: ["news-feeds"] };
 const IMPACT_TONE = { High: "red", Medium: "orange", Low: "default", Holiday: "default" } as const;
 
 type CalEvent = { title: string; country: string; date: string; impact: keyof typeof IMPACT_TONE; forecast: string; previous: string; actual?: string };
 
 async function getCalendar(): Promise<{ events: CalEvent[]; fetchedAt: string } | null> {
   try {
-    const res = await fetch(CAL_URL, { headers: HEADERS, next: { revalidate: 1800 } });
+    const res = await fetch(CAL_URL, { headers: HEADERS, next: FEED_CACHE });
     if (!res.ok) return null;
     const events = (await res.json()) as CalEvent[];
     if (!Array.isArray(events)) return null;
@@ -37,7 +39,7 @@ async function getCalendar(): Promise<{ events: CalEvent[]; fetchedAt: string } 
 async function getHeadlines(): Promise<{ items: Headline[]; failed: string[] }> {
   const results = await Promise.all(FEEDS.map(async (f) => {
     try {
-      const res = await fetch(f.url, { headers: HEADERS, next: { revalidate: 900 } });
+      const res = await fetch(f.url, { headers: HEADERS, next: FEED_CACHE });
       return res.ok ? parseRss(await res.text(), f.source) : null;
     } catch {
       return null;
@@ -66,7 +68,9 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
 
   return (
     <div className="flex flex-col gap-12">
-      <PageHeader eyebrow="News & Calendar" title="What moves markets this week." />
+      <PageHeader eyebrow="News & Calendar" title="What moves markets this week.">
+        {admin && <ActionForm action={refreshFeeds} submit="Refresh now" variant="secondary" small className="flex flex-col items-start gap-2" />}
+      </PageHeader>
 
       <div className="grid gap-12 lg:grid-cols-[1.5fr_1fr]">
         <section aria-labelledby="calendar" className="min-w-0">
@@ -85,7 +89,7 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
             Economic calendar
           </SectionTitle>
           {!cal ? (
-            <Notice tone="error">The calendar feed didn’t respond. It refreshes every 30 minutes, so try again shortly.</Notice>
+            <Notice tone="error">The calendar feed didn’t respond. It refreshes every 4 hours, so try again later.</Notice>
           ) : !events.length ? (
             <Empty title={`No ${ccy === "All" ? "" : ccy + " "}events this week`}>Try another currency or “All”.</Empty>
           ) : (
@@ -119,7 +123,7 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
               ))}
             </div>
           )}
-          {cal && <p className="mt-4 text-sm text-muted">Source: Forex Factory weekly calendar feed · fetched <LocalTime iso={cal.fetchedAt} /></p>}
+          {cal && <p className="mt-4 text-sm text-muted">Source: Forex Factory weekly calendar feed · fetched <LocalTime iso={cal.fetchedAt} /> · refreshes every 4 hours</p>}
         </section>
 
         <div className="flex min-w-0 flex-col gap-12">
