@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Empty } from "@/components/ui";
+import { OPENS_ON } from "@/lib/fun/games";
 
 export const GAME_META = {
   chart: { href: "/fun/chart-call", title: "Chart Call", blurb: "Five unnamed charts. Will each one be higher or lower 5 trading days later?", max: 5 },
@@ -20,6 +21,8 @@ export function GameHeader({ game, children }: { game: keyof typeof GAME_META; c
   );
 }
 
-export const NotReady = () => (
-  <Empty title="Today’s game isn’t ready yet">It opens once the market replay has enough played days to build it from. Check back after the market has run for a while.</Empty>
+export const NotReady = ({ game }: { game: keyof typeof OPENS_ON }) => (
+  <Empty title={`Opens on Day ${OPENS_ON[game]} of the replay`}>
+    This game is built from market days that have already been played, so it needs some history first. Quick Maths is open every day.
+  </Empty>
 );

@@ -4,11 +4,12 @@ import { Button, ButtonLink, Notice, Tag, cx } from "@/components/ui";
 import { answerHilo, type HiloAnswer, type HiloSide } from "../actions";
 
 type Pair = { metric: "return" | "value"; a: HiloSide; b: HiloSide };
-const QUESTION = { return: "Which had the bigger return over the past year?", value: "Which trades more money on an average day?" };
+const question = (metric: Pair["metric"], span: number) =>
+  metric === "value" ? "Which trades more money on an average day?" : `Which had the bigger return over ${span >= 252 ? "the past year" : `the last ${span} trading days`}?`;
 const crore = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 });
 const fmt = (metric: Pair["metric"], v: number) => (metric === "return" ? `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%` : `₹${crore.format(v / 1e7)} Cr`);
 
-export function HigherLowerGame({ step: first, finished, pair: firstPair }: { step: number; finished: number | null; pair: Pair | null }) {
+export function HigherLowerGame({ step: first, finished, pair: firstPair, span }: { step: number; finished: number | null; pair: Pair | null; span: number }) {
   const [step, setStep] = useState(first);
   const [pair, setPair] = useState(firstPair);
   const [shown, setShown] = useState<(HiloAnswer & { choice: "a" | "b" }) | null>(null);
@@ -44,7 +45,7 @@ export function HigherLowerGame({ step: first, finished, pair: firstPair }: { st
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <h2 className="text-xl md:text-2xl">{QUESTION[pair.metric]}</h2>
+        <h2 className="text-xl md:text-2xl">{question(pair.metric, span)}</h2>
         <p className="label">Round {step + 1} · streak <span className="num text-orange">{step}</span></p>
       </div>
       <div className="grid gap-px border border-line bg-line sm:grid-cols-2" role="group" aria-label="Pick a company">

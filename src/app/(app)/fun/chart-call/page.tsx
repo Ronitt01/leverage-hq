@@ -17,7 +17,7 @@ export default async function ChartCall() {
       <GameHeader game="chart">
         <p className="text-sm text-muted">Each chart shows 60 trading days of a stock from the replay’s past, rebased to 100 so you can’t tell which one it is.</p>
       </GameHeader>
-      {!p ? <NotReady /> : (
+      {!p ? <NotReady game="chart" /> : (
         <ChartCallGame
           // the answers only leave the server once today's calls are locked in
           items={p.items.map((it) => ({ bars: it.bars, ...(done && { after: it.after, up: it.up, move: it.move }) }))}

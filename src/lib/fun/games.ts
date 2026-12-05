@@ -9,12 +9,16 @@ import { mathsQuestions, rng, type Game, type MathsQ } from "./pure";
 export type Bar = { o: number; h: number; l: number; c: number };
 export type ChartPuzzle = { items: { bars: Bar[]; after: Bar[]; up: boolean | null; move: number }[] };
 export type Side = { code: string; name: string; sector: string; v: number };
-export type HiloPuzzle = { asOf: number; pairs: { metric: "return" | "value"; a: Side; b: Side }[] };
+export type HiloPuzzle = { asOf: number; span?: number; pairs: { metric: "return" | "value"; a: Side; b: Side }[] };
 export type MathsPuzzle = { questions: MathsQ[] };
 type Puzzles = { chart: ChartPuzzle; hilo: HiloPuzzle; maths: MathsPuzzle };
 
 export const CHART_BARS = 60, CHART_AHEAD = 5, HILO_PAIRS = 20, MATHS_SECONDS = 60;
 const YEAR = 252; // trading days
+const HILO_MIN_SPAN = 20; // a young replay compares returns over the history it has, from 20 days
+
+/** The first replay day a market game can be played on (one after the last day its puzzle needs played). */
+export const OPENS_ON = { chart: CHART_BARS + CHART_AHEAD + 2, hilo: HILO_MIN_SPAN + 2 } as const;
 
 const db = () => createAdminClient();
 
@@ -55,16 +59,17 @@ async function makeChart(seed: string, limit: number): Promise<ChartPuzzle | nul
 }
 
 async function makeHilo(seed: string, limit: number): Promise<HiloPuzzle | null> {
-  if (limit <= YEAR) return null;
+  const span = Math.min(YEAR, limit - 1);
+  if (span < HILO_MIN_SPAN) return null;
   const rand = rng(seed);
   const insts = await getInstruments();
   const ends = await all<{ instrument_id: number; day: number; c: number }>((a, b) =>
-    db().from("market_daily").select("instrument_id, day, c").in("day", [limit - YEAR, limit]).order("instrument_id").order("day").range(a, b));
+    db().from("market_daily").select("instrument_id, day, c").in("day", [limit - span, limit]).order("instrument_id").order("day").range(a, b));
   const recent = await all<{ instrument_id: number; c: number; v: number }>((a, b) =>
     db().from("market_daily").select("instrument_id, c, v").gte("day", limit - 19).lte("day", limit).order("instrument_id").order("day").range(a, b));
   const ret = new Map<number, number>(), value = new Map<number, number>();
   for (const i of insts) {
-    const start = ends.find((e) => e.instrument_id === i.id && e.day === limit - YEAR), end = ends.find((e) => e.instrument_id === i.id && e.day === limit);
+    const start = ends.find((e) => e.instrument_id === i.id && e.day === limit - span), end = ends.find((e) => e.instrument_id === i.id && e.day === limit);
     if (start && end) ret.set(i.id, end.c / start.c - 1);
     const days = recent.filter((r) => r.instrument_id === i.id);
     // average rupees traded a day over the last 20 days (prices are paise)
@@ -83,12 +88,16 @@ async function makeHilo(seed: string, limit: number): Promise<HiloPuzzle | null>
     if (x[0] === y[0] || x[1] === y[1]) continue;
     pairs.push({ metric, a: side(x[0], x[1]), b: side(y[0], y[1]) });
   }
-  return pairs.length === HILO_PAIRS ? { asOf: limit, pairs } : null;
+  return pairs.length === HILO_PAIRS ? { asOf: limit, span, pairs } : null;
 }
 
 /** Today's puzzle for a game, built and stored on first use; null while the market has too little history. */
 export async function getPuzzle<G extends Game>(game: G, day: string): Promise<Puzzles[G] | null> {
-  const read = async () => (await db().from("game_days").select("puzzle").eq("day", day).eq("game", game).maybeSingle()).data?.puzzle as Puzzles[G] | undefined;
+  const read = async () => {
+    const { data, error } = await db().from("game_days").select("puzzle").eq("day", day).eq("game", game).maybeSingle();
+    if (error) throw new Error(`Fun Floor: could not read today’s puzzle (${error.message})`);
+    return data?.puzzle as Puzzles[G] | undefined;
+  };
   const have = await read();
   if (have) return have;
   const seed = `${day}:${game}`;
@@ -100,20 +109,23 @@ export async function getPuzzle<G extends Game>(game: G, day: string): Promise<P
   }
   if (!puzzle) return null;
   // two first visitors at once: the insert that loses is ignored and both read the winner
-  await db().from("game_days").upsert({ day, game, puzzle }, { onConflict: "day,game", ignoreDuplicates: true });
+  const { error } = await db().from("game_days").upsert({ day, game, puzzle }, { onConflict: "day,game", ignoreDuplicates: true });
+  if (error) throw new Error(`Fun Floor: could not save today’s puzzle (${error.message})`);
   return (await read()) ?? null;
 }
 
 export type Play = { score: number; state: Record<string, unknown>; started_at: string; finished_at: string | null };
 
 export async function getPlay(userId: string, day: string, game: Game): Promise<Play | null> {
-  const { data } = await db().from("game_plays").select("score, state, started_at, finished_at").eq("user_id", userId).eq("day", day).eq("game", game).maybeSingle();
+  const { data, error } = await db().from("game_plays").select("score, state, started_at, finished_at").eq("user_id", userId).eq("day", day).eq("game", game).maybeSingle();
+  if (error) throw new Error(`Fun Floor: could not read your game (${error.message})`);
   return data;
 }
 
 /** The member's play for today, created if it doesn't exist yet (a refresh can't restart a game). */
 export async function startPlay(userId: string, day: string, game: Game, state: object = {}) {
-  await db().from("game_plays").upsert({ user_id: userId, day, game, state }, { onConflict: "user_id,day,game", ignoreDuplicates: true });
+  const { error } = await db().from("game_plays").upsert({ user_id: userId, day, game, state }, { onConflict: "user_id,day,game", ignoreDuplicates: true });
+  if (error) throw new Error(`Fun Floor: could not start your game (${error.message})`);
   return (await getPlay(userId, day, game))!;
 }
 

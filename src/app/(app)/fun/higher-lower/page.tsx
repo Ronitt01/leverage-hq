@@ -16,10 +16,11 @@ export default async function HigherLower() {
   return (
     <div className="flex flex-col gap-8">
       <GameHeader game="hilo">
-        <p className="text-sm text-muted">Figures are from the replay, as of Day {p?.asOf ?? "—"}. Up to {HILO_PAIRS} rounds.</p>
+        {p && <p className="text-sm text-muted">Figures are from the replay, as of Day {p.asOf}. Up to {HILO_PAIRS} rounds.</p>}
       </GameHeader>
-      {!p ? <NotReady /> : (
+      {!p ? <NotReady game="hilo" /> : (
         <HigherLowerGame
+          span={p.span ?? 252}
           step={step}
           finished={play?.finished_at ? play.score : null}
           // only the current pair goes to the browser, never the figures behind it

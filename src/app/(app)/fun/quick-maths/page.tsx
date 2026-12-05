@@ -2,7 +2,7 @@ import { requireMe } from "@/lib/auth";
 import { MATHS_SECONDS, getPlay, getPuzzle } from "@/lib/fun/games";
 import { istDate, mathsCorrect } from "@/lib/fun/pure";
 import { ButtonLink, Notice, Tag } from "@/components/ui";
-import { GameHeader, NotReady } from "../parts";
+import { GameHeader } from "../parts";
 import { MathsForm, MathsStart } from "./game";
 
 export const metadata = { title: "Quick Maths · Fun Floor" };
@@ -20,7 +20,7 @@ export default async function QuickMaths() {
       <GameHeader game="maths">
         <p className="text-sm text-muted">Answers within 1% count. Type plain numbers; ₹, % and commas are fine.</p>
       </GameHeader>
-      {!p ? <NotReady /> : !play ? (
+      {!p ? null : !play ? (
         <MathsStart seconds={MATHS_SECONDS} />
       ) : !play.finished_at ? (
         // questions reach the browser only after the clock has started on the server
