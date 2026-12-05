@@ -10,7 +10,7 @@ import { candlesSoFar, indexAt, parseDay, priceAt, sessionSoFar } from "./prices
 // @ts-expect-error -- see above
 import { equityCharges, foCharges, squareOffFee } from "./charges.ts";
 // @ts-expect-error -- see above
-import { blackScholes, futurePrice, ivFromCloses, keyOf, lotDay, lotSize, marginPerUnit, monthlyExpiries, optionExpiries, parseKey, priceOf, strikeStep, strikes, tradable, validStrike, yearsLeft } from "./fo.ts";
+import { blackScholes, futurePrice, ivFromCloses, keyOf, lotDay, lotSize, marginPerUnit, monthlyExpiries, optionExpiries, parseKey, payoff, priceOf, strikeStep, strikes, tradable, validStrike, yearsLeft } from "./fo.ts";
 
 // ---- clock: 2026-12-06 is anchor date, day 10 plays in the 09:00 slot
 const at = (iso: string) => Date.parse(iso); // times written in IST below
@@ -149,5 +149,18 @@ if (process.argv[2]) {
     for (let m = 0; m <= 375; m += 0.5) assert.ok(priceAt(day, i, m)! > 0);
   }
   console.log(`day ${day.day}: ${listedCount} stocks trading, Leverage 100 at close ${(indexAt(day, 375) / 100).toFixed(2)}`);
+}
+{
+  // payoff: a long ₹1,000 call bought at ₹20 breaks even at ₹1,020 at expiry and loses at most the premium
+  const leg = { c: parseKey("CE:1:2420:100000")!, qty: 50, avg: 2_000 };
+  const p = payoff([leg], 100_000, 2400, 0, 0.3);
+  assert.equal(p.expDay, 2420);
+  assert.equal(p.breakevens.length, 1);
+  assert.ok(Math.abs(p.breakevens[0] - 102_000) < 300);
+  assert.equal(Math.min(...p.exp), -2_000 * 50);
+  assert.ok(p.now.every((v, i) => v >= p.exp[i] - 1)); // time value: worth at least intrinsic before expiry
+  // a long future and a short future cancel everywhere
+  const f = payoff([{ c: parseKey("FUT:1:2420")!, qty: 100, avg: 100_000 }, { c: parseKey("FUT:1:2420")!, qty: -100, avg: 100_000 }], 100_000, 2400, 0, 0.3);
+  assert.ok(f.exp.every((v) => v === 0) && f.now.every((v) => v === 0));
 }
 console.log("market checks passed");

@@ -5,10 +5,10 @@ import { useActionState, useRef, useState } from "react";
 import { Button, Empty, Field, Input, Notice, SectionTitle, Select, cx } from "@/components/ui";
 import { foCharges, type ChargeConfig, type Side } from "@/lib/market/charges";
 import { INDEX, contractLabel, greeksOf, keyOf, marginPerUnit, parseKey, priceOf, strikeStep, type Contract } from "@/lib/market/fo";
-import { inr, price, qty as fmtQty, signed } from "@/lib/market/format";
+import { inr, price, qty as fmtQty } from "@/lib/market/format";
 import type { FoPosView, FoUnderlying } from "@/lib/market/fo-desk";
 import type { MarketNow } from "@/lib/market/clock";
-import { exitFoAction, placeFoAction } from "../actions";
+import { placeFoAction } from "../actions";
 import { useLive } from "../live";
 import { Toggle } from "../ticket";
 
@@ -145,7 +145,10 @@ export function FoDesk(p: Props) {
         </aside>
       </div>
 
-      <Positions positions={p.positions} ivs={p.ivs} margin={p.margin} available={p.available} open={open} />
+      <Link href="/market/fo/positions" className="group flex flex-wrap items-baseline justify-between gap-4 border-y border-line py-5 hover:text-orange">
+        <span className="font-display text-xl font-bold">{p.positions.length ? `You have ${p.positions.length} open position${p.positions.length === 1 ? "" : "s"}` : "No open positions yet"}</span>
+        <span className="label group-hover:text-orange">See P&amp;L, risk and payoff · Margin blocked {inr(p.margin)}</span>
+      </Link>
     </div>
   );
 }
@@ -280,63 +283,6 @@ function FoTicket({ k, initialSide, code, lot, spot, now, iv, open, available, c
       <Button type="submit" variant={side === "sell" ? "danger" : "primary"} disabled={!open || pending || n < 1 || !size} aria-disabled={!open || pending}>
         {pending ? "Placing…" : !open ? "Market closed" : `${side === "buy" ? "Buy" : "Sell"} ${n || ""} lot${n === 1 ? "" : "s"}`}
       </Button>
-    </form>
-  );
-}
-
-function Positions({ positions, ivs, margin, available, open }: { positions: FoPosView[]; ivs: Record<number, number>; margin: number; available: number; open: boolean }) {
-  const { live } = useLive();
-  const now = live?.now;
-  return (
-    <section aria-labelledby="fo-pos-h">
-      <SectionTitle id="fo-pos-h">Your F&amp;O positions</SectionTitle>
-      <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2 text-sm">
-        <div><dt className="label">Margin blocked</dt><dd className="num">{inr(margin)}</dd></div>
-        <div><dt className="label">Available</dt><dd className="num">{inr(Math.max(0, available))}</dd></div>
-      </dl>
-      {positions.length === 0 ? <Empty title="No open positions">Futures and options you buy or sell show up here until you close them or they expire.</Empty> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead><tr className="label text-left">
-              <th scope="col" className="py-2 pr-3 font-normal">Contract</th>
-              <th scope="col" className="py-2 pr-3 text-right font-normal">Lots</th>
-              <th scope="col" className="hidden py-2 pr-3 text-right font-normal sm:table-cell">Avg</th>
-              <th scope="col" className="py-2 pr-3 text-right font-normal">Now</th>
-              <th scope="col" className="py-2 pr-3 text-right font-normal">P&amp;L</th>
-              <th scope="col" className="py-2 font-normal"><span className="sr-only">Close</span></th>
-            </tr></thead>
-            <tbody>
-              {positions.map((p) => {
-                const c = parseKey(p.contract)!;
-                const spot = c.u === INDEX ? live?.index?.value : live?.q[c.u]?.[0];
-                const px = spot && now ? priceOf(c, spot, now.day, now.minute, ivs[c.u] ?? 0.3) : p.mark;
-                const pnl = Math.round((px - p.avg_price) * p.qty);
-                return (
-                  <tr key={p.contract} className="border-t border-line">
-                    <td className="py-2.5 pr-3">{p.label}</td>
-                    <td className={cx("num py-2.5 pr-3 text-right", p.qty < 0 && "text-red")}>{p.qty < 0 ? "−" : ""}{fmtQty(Math.abs(p.qty) / p.lot)}</td>
-                    <td className="num hidden py-2.5 pr-3 text-right sm:table-cell">{price(p.avg_price)}</td>
-                    <td className="num py-2.5 pr-3 text-right">{price(px)}</td>
-                    <td className={cx("num py-2.5 pr-3 text-right", pnl < 0 ? "text-red" : "text-bone")}><span aria-hidden>{pnl < 0 ? "▼ " : "▲ "}</span>{signed(pnl)}</td>
-                    <td className="py-2.5 text-right"><ExitFo contract={p.contract} label={p.label} open={open} /></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function ExitFo({ contract, label, open }: { contract: string; label: string; open: boolean }) {
-  const [state, action, pending] = useActionState(exitFoAction, null);
-  return (
-    <form action={action} className="flex flex-col items-end gap-1">
-      <input type="hidden" name="contract" value={contract} />
-      <Button type="submit" small variant="ghost" disabled={!open || pending} aria-label={`Close ${label}`}>{pending ? "Closing…" : "Exit"}</Button>
-      {state?.error && <span role="alert" className="text-xs text-red">{state.error}</span>}
     </form>
   );
 }

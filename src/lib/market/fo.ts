@@ -146,3 +146,27 @@ export function marginPerUnit(c: Contract, qty: number, spot: number, mark: numb
 export function contractLabel(c: Contract, code: string) {
   return c.kind === "FUT" ? `${code} ${c.expiry} FUT` : `${code} ${c.expiry} ${(c.strike! / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} ${c.kind}`;
 }
+
+export type Leg = { c: Contract; qty: number; avg: number };
+/**
+ * P&L of a set of legs on one underlying across a range of prices, in paise: "now" prices every leg at this
+ * moment; "exp" at the close of the nearest expiry (expiring legs at intrinsic, later ones still priced).
+ * Breakevens are where the expiry line crosses zero.
+ */
+export function payoff(legs: Leg[], spot: number, day: number, minute: number, iv: number, n = 81) {
+  const ks = legs.flatMap((l) => (l.c.strike ? [l.c.strike] : []));
+  const lo = Math.max(1, Math.min(spot * 0.85, ...ks.map((k) => k * 0.97)));
+  const hi = Math.max(spot * 1.15, ...ks.map((k) => k * 1.03));
+  const expDay = Math.min(...legs.map((l) => l.c.expiry));
+  const xs = Array.from({ length: n }, (_, i) => lo + ((hi - lo) * i) / (n - 1));
+  const at = (S: number, d: number, m: number) => legs.reduce((s, l) => s + (priceOf(l.c, S, d, m, iv) - l.avg) * l.qty, 0);
+  const now = xs.map((S) => at(S, day, minute));
+  const exp = xs.map((S) => at(S, expDay, DAY_MINUTES));
+  const breakevens: number[] = [];
+  for (let i = 1; i < n; i++) {
+    const a = exp[i - 1], b = exp[i];
+    if (a === 0 && i === 1) breakevens.push(xs[0]);
+    if ((a < 0 && b >= 0) || (a > 0 && b <= 0)) breakevens.push(xs[i - 1] + ((xs[i] - xs[i - 1]) * a) / (a - b));
+  }
+  return { xs, now, exp, expDay, breakevens };
+}
