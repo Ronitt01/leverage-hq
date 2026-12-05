@@ -153,6 +153,22 @@ export async function updateMember(_: ActionState, fd: FormData): Promise<Action
   });
 }
 
+export async function changeRole(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireRole();
+    const id = need(fd, "id");
+    const current = await guardAdminTarget(me.role, id);
+    const role = parseRole(fd, me.role);
+    if (role === current) return "No change.";
+    if (current === "super_admin" && (await superAdminCount()) <= 1) throw new Error("Keep at least one Super Admin.");
+    const { error } = await createAdminClient().from("profiles").update({ role }).eq("id", id);
+    if (error) throw new Error(error.message);
+    await audit(me.id, "member.role", { type: "profile", id }, undefined, { from: current, to: role });
+    revalidatePath("/admin/members");
+    return "Role updated.";
+  });
+}
+
 export async function resetPassword(_: ActionState, fd: FormData): Promise<ActionState> {
   return run(async () => {
     const me = await requireRole();
