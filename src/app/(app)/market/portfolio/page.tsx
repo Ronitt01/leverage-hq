@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireMe } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { Empty, Field, Input, SectionTitle, Tag } from "@/components/ui";
@@ -5,6 +6,7 @@ import { ActionForm } from "@/components/form";
 import { simTime } from "@/lib/market/clock";
 import { getInstruments } from "@/lib/market/data";
 import { portfolio } from "@/lib/market/engine";
+import { INDEX, INDEX_CODE, contractLabel, parseKey } from "@/lib/market/fo";
 import { inr, price, qty as fmtQty } from "@/lib/market/format";
 import { borrowAction, repayAction } from "../actions";
 import { CancelOrder, ShareTrade } from "../order-buttons";
@@ -12,18 +14,24 @@ import { Positions, RefreshWhileOpen } from "./holdings";
 
 export const metadata = { title: "Portfolio · Market" };
 
-const KIND: Record<string, string> = { start: "Start", trade: "Trade", charges: "Charges", interest: "Interest", borrow: "Loan", repay: "Repayment", demerger: "Demerger", reset: "Reset" };
+const KIND: Record<string, string> = { start: "Start", trade: "Trade", charges: "Charges", interest: "Interest", borrow: "Loan", repay: "Repayment", demerger: "Demerger", reset: "Reset", ipo: "IPO", fo: "F&O" };
 
 export default async function Portfolio() {
   const me = await requireMe();
   const [{ book, ctx, netWorth, available, opens }, instruments] = await Promise.all([portfolio(me.id), getInstruments()]);
   const inst = new Map(instruments.map((i) => [i.id, i]));
   const db = createAdminClient();
-  const [orders, ledger] = await Promise.all([
+  const [orders, ledger, foTrades] = await Promise.all([
     db.from("market_orders").select("id, instrument_id, side, product, type, qty, limit_price, fill_price, status, day, minute, filled_minute, charges, reason, shared_message_id")
       .eq("user_id", me.id).neq("status", "open").order("id", { ascending: false }).limit(30),
     db.from("market_ledger").select("id, day, kind, amount, loan_change, note").eq("user_id", me.id).order("id", { ascending: false }).limit(40),
+    db.from("market_fo_trades").select("id, contract, side, qty, lot, price, charges, day, minute, reason").eq("user_id", me.id).order("id", { ascending: false }).limit(20),
   ]);
+  const foLabel = (k: string) => {
+    const c = parseKey(k)!;
+    return contractLabel(c, c.u === INDEX ? INDEX_CODE : inst.get(c.u)?.code ?? "?");
+  };
+  const fo = [...book.fo.values()];
   const rows = (p: "CNC" | "MIS") => [...book.positions.values()].filter((x) => x.product === p)
     .map((x) => ({ id: x.instrument_id, code: inst.get(x.instrument_id)!.code, name: inst.get(x.instrument_id)!.name, qty: x.qty, avg: x.avg_price, pending: opens.get(x.instrument_id) }))
     .sort((a, b) => a.code.localeCompare(b.code));
@@ -43,6 +51,7 @@ export default async function Portfolio() {
               ["Cash", inr(book.acc.cash), false],
               ["Available to trade", inr(Math.max(0, available)), false],
               ["Loan owed", book.acc.loan ? inr(book.acc.loan) : "None", false],
+              ...(fo.length || book.foMargin ? [["F&O margin blocked", inr(book.foMargin), false], ["F&O value now", inr(book.foNow), false]] as const : []),
             ] as const).map(([k, v, focal]) => (
               <div key={k} className="bg-night p-4">
                 <dt className={focal ? "label text-orange" : "label"}>{k}</dt>
@@ -50,6 +59,7 @@ export default async function Portfolio() {
               </div>
             ))}
           </dl>
+          {book.ipoHeld() > 0 && <p className="mt-3 text-sm text-muted">{inr(book.ipoHeld())} is in IPO applications until the draw. It counts in your net worth. <Link href="/market/ipo" className="underline underline-offset-4 hover:text-bone">See IPOs</Link></p>}
           {book.acc.resets > 0 && <p className="mt-3 text-sm text-muted">Reset {book.acc.resets} time{book.acc.resets > 1 ? "s" : ""} by an admin. The leaderboard shows this.</p>}
         </div>
         <div>
@@ -76,6 +86,34 @@ export default async function Portfolio() {
       <section aria-labelledby="mis-h">
         <SectionTitle id="mis-h">Intraday positions</SectionTitle>
         {rows("MIS").length ? <Positions rows={rows("MIS")} intraday /> : <Empty title="No intraday positions">Intraday buys use {rules.mis_leverage}× leverage and close at 15:20.</Empty>}
+      </section>
+
+      <section aria-labelledby="fo-h">
+        <SectionTitle id="fo-h" action={<Link href="/market/fo" className="text-sm text-muted underline underline-offset-4 hover:text-bone">Open F&amp;O</Link>}>Futures &amp; options</SectionTitle>
+        {fo.length ? (
+          <ul className="divide-y divide-line border-y border-line">
+            {fo.map((p) => (
+              <li key={p.contract} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <span><strong className="font-display">{foLabel(p.contract)}</strong> · {p.qty < 0 ? "short " : ""}{fmtQty(Math.abs(p.qty) / p.lot)} lot{Math.abs(p.qty) === p.lot ? "" : "s"} ({fmtQty(Math.abs(p.qty))} units)</span>
+                <span className="num text-muted">avg ₹{price(p.avg_price)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty title="No futures or options">Trade them on the F&amp;O tab.</Empty>}
+        {foTrades.data?.length ? (
+          <>
+            <h3 className="label mb-2 mt-6">Recent F&amp;O trades</h3>
+            <ul className="divide-y divide-line border-y border-line">
+              {foTrades.data.map((t) => (
+                <li key={t.id} className="py-2.5 text-sm">
+                  <span className="label mr-2">Day {t.day}{t.reason ? "" : ` · ${simTime(Number(t.minute))}`}</span>
+                  {t.reason === "expiry" ? "Settled at expiry" : t.side === "buy" ? "Bought" : "Sold"} {fmtQty(t.qty / t.lot)} lot{t.qty === t.lot ? "" : "s"} <strong className="font-display">{foLabel(t.contract)}</strong> at ₹{price(Number(t.price))}
+                  {Number(t.charges) > 0 && <> · charges {inr(Number(t.charges))}</>}{t.reason === "liquidation" && <> <Tag tone="red">Liquidation</Tag></>}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </section>
 
       <section aria-labelledby="open-h">

@@ -2,8 +2,9 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DAY_MINUTES, SQUARE_OFF_MINUTE, clockMs, marketNow, slotOf, type Clock, type MarketNow } from "./clock";
 import { getClock, getConfig, getInstruments, loadDay, type Instrument, type Rules } from "./data";
-import { priceAt } from "./prices";
-import { equityCharges, squareOffFee, type ChargeConfig, type Product, type Side } from "./charges";
+import { indexAt, priceAt, type DayData } from "./prices";
+import { equityCharges, foCharges, squareOffFee, type ChargeConfig, type Product, type Side } from "./charges";
+import { INDEX, INDEX_CODE, contractLabel, ivFromCloses, lotDay, lotSize, marginPerUnit, parseKey, priceOf as foPriceOf, tradable, validStrike, type Contract } from "./fo";
 import { inr, price as fmtPrice, qty as fmtQty } from "./format";
 
 // "Settle on read": nothing runs on a timer. Whenever a member's account is touched, everything that
@@ -22,10 +23,21 @@ export type Order = {
 };
 type Ledger = { day: number; kind: string; amount: number; loan_change?: number; note: string; order_id?: number; order_ref?: string };
 type Action = { day: number; parent_id: number; child_id: number; ratio: number };
+export type Ipo = {
+  instrument_id: number; announce_day: number; open_day: number; close_day: number; listing_day: number;
+  issue_price: number; lot: number; max_lots: number; retail_sub: number; gmp: number[]; gmp_override: number | null; allotted: boolean;
+};
+export type Application = {
+  instrument_id: number; lots: number; amount: number; applied_day: number;
+  status: "applied" | "allotted" | "not_allotted" | "listed" | "cancelled"; allotted_lots: number | null;
+};
+
+export type FoPos = { contract: string; qty: number; lot: number; avg_price: number; mark: number };
+export type FoTrade = { contract: string; side: Side; qty: number; lot: number; price: number; charges: number; day: number; minute: number; reason: string | null };
 
 export type Ctx = {
   clock: Clock; now: MarketNow; rules: Rules; charges: ChargeConfig;
-  inst: Map<number, Instrument>; actions: Action[];
+  inst: Map<number, Instrument>; actions: Action[]; ipos: Map<number, Ipo>;
 };
 
 class Book {
@@ -34,11 +46,34 @@ class Book {
   created: Order[] = [];
   ledger: Ledger[] = [];
   snaps: { day: number; net_worth: number }[] = [];
+  apps = new Map<number, Application>();
+  appsChanged = new Set<number>();
+  fo = new Map<string, FoPos>();
+  foTrades: FoTrade[] = [];
+  /** Live F&O figures, worked out after catching up: margin blocked, value (option premiums + futures P&L since the last settlement), and futures losses not yet settled. */
+  foMargin = 0;
+  foNow = 0;
+  foLoss = 0;
   private refs = 0;
   readonly start: string;
-  constructor(public acc: Account, positions: Position[], public open: Order[]) {
+  private readonly foStart: string;
+  constructor(public acc: Account, positions: Position[], public open: Order[], apps: Application[] = [], fo: FoPos[] = []) {
     for (const p of positions) this.positions.set(`${p.instrument_id}:${p.product}`, p);
+    for (const a of apps) this.apps.set(a.instrument_id, a);
+    for (const p of fo) this.fo.set(p.contract, p);
     this.start = JSON.stringify(acc);
+    this.foStart = JSON.stringify(fo);
+  }
+  setFo(p: FoPos) {
+    if (p.qty !== 0) this.fo.set(p.contract, p);
+    else this.fo.delete(p.contract);
+  }
+  setApp(a: Application) { this.apps.set(a.instrument_id, a); this.appsChanged.add(a.instrument_id); }
+  /** Money sitting in IPO applications, or in allotted shares that haven't listed yet. */
+  ipoHeld() {
+    let x = 0;
+    for (const a of this.apps.values()) x += a.status === "applied" ? a.amount : a.status === "allotted" ? (a.amount / a.lots) * (a.allotted_lots ?? 0) : 0;
+    return Math.round(x);
   }
   pos(id: number, product: Product) { return this.positions.get(`${id}:${product}`); }
   setPos(p: Position) {
@@ -51,7 +86,7 @@ class Book {
     return order;
   }
   touch(o: Order) { if (o.id) this.changed.set(o.id, o); }
-  get dirty() { return this.created.length + this.changed.size + this.ledger.length + this.snaps.length > 0 || JSON.stringify(this.acc) !== this.start; }
+  get dirty() { return this.created.length + this.changed.size + this.ledger.length + this.snaps.length + this.appsChanged.size + this.foTrades.length > 0 || JSON.stringify(this.acc) !== this.start || JSON.stringify([...this.fo.values()]) !== this.foStart; }
 }
 
 const db = () => createAdminClient();
@@ -59,11 +94,27 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 const code = (ctx: Ctx, id: number) => ctx.inst.get(id)?.code ?? `#${id}`;
 
 async function context(): Promise<Ctx> {
-  const [clock, cfg, list, actions] = await Promise.all([
+  const [clock, cfg, list, actions, ipos] = await Promise.all([
     getClock(), getConfig(), getInstruments(),
     db().from("market_actions").select("day, parent_id, child_id, ratio").then(({ data }) => (data ?? []).map((a) => ({ ...a, ratio: Number(a.ratio) }))),
+    getIpos(),
   ]);
-  return { clock, now: marketNow(clock), rules: cfg.rules, charges: cfg.charges, inst: new Map(list.map((i) => [i.id, i])), actions };
+  const now = marketNow(clock);
+  // the draw runs once per IPO, before any account is settled past its last subscription day
+  for (const i of ipos.values()) {
+    if (i.allotted || i.close_day > now.completed) continue;
+    const { error } = await db().rpc("market_ipo_allot", { p_instrument: i.instrument_id });
+    if (error) throw error;
+    i.allotted = true;
+  }
+  return { clock, now, rules: cfg.rules, charges: cfg.charges, inst: new Map(list.map((i) => [i.id, i])), actions, ipos };
+}
+
+export async function getIpos() {
+  const { data, error } = await db().from("market_ipos")
+    .select("instrument_id, announce_day, open_day, close_day, listing_day, issue_price, lot, max_lots, retail_sub, gmp, gmp_override, allotted");
+  if (error) throw error;
+  return new Map((data ?? []).map((i) => [i.instrument_id, { ...i, retail_sub: Number(i.retail_sub) } as Ipo]));
 }
 
 /** Records which real date each finished day was played on, before the clock can be moved. */
@@ -90,15 +141,19 @@ async function loadBook(userId: string, ctx: Ctx) {
     ({ data: acc } = await db().from("market_accounts").select("*").eq("user_id", userId).single());
     await db().from("market_ledger").insert({ user_id: userId, day: ctx.now.completed, kind: "start", amount: ctx.rules.starting_cash, note: "Starting cash" });
   }
-  const [pos, open] = await Promise.all([
+  const [pos, open, apps, fo] = await Promise.all([
     db().from("market_positions").select("instrument_id, product, qty, avg_price").eq("user_id", userId),
     db().from("market_orders").select("*").eq("user_id", userId).eq("status", "open").order("id"),
+    db().from("market_ipo_applications").select("instrument_id, lots, amount, applied_day, status, allotted_lots").eq("user_id", userId).in("status", ["applied", "allotted"]),
+    db().from("market_fo_positions").select("contract, qty, lot, avg_price, mark").eq("user_id", userId),
   ]);
   const a = acc!;
   return new Book(
     { user_id: a.user_id, cash: Number(a.cash), loan: Number(a.loan), opened_day: a.opened_day, settled_day: a.settled_day, version: a.version, resets: a.resets, reset_day: a.reset_day, liquidated_day: a.liquidated_day },
     (pos.data ?? []).map((p) => ({ ...p, avg_price: Number(p.avg_price) })),
     (open.data ?? []).map((o) => ({ ...o, minute: Number(o.minute), limit_price: o.limit_price, filled_minute: o.filled_minute == null ? null : Number(o.filled_minute), charges: o.charges == null ? null : Number(o.charges) })),
+    (apps.data ?? []).map((a) => ({ ...a, amount: Number(a.amount) }) as Application),
+    (fo.data ?? []).map((p) => ({ ...p, avg_price: Number(p.avg_price), mark: Number(p.mark) })),
   );
 }
 
@@ -113,6 +168,12 @@ async function commit(book: Book) {
     p_new_orders: book.created.map(strip),
     p_ledger: book.ledger.map((l) => ({ ...l, amount: Math.round(l.amount), loan_change: Math.round(l.loan_change ?? 0) })),
     p_snapshots: book.snaps,
+    p_ipo: [...book.appsChanged].map((id) => {
+      const { instrument_id, lots, amount, applied_day, status } = book.apps.get(id)!;
+      return { instrument_id, lots, amount, applied_day, status };
+    }),
+    p_fo_positions: [...book.fo.values()].map((p) => ({ ...p, avg_price: Math.round(p.avg_price), mark: Math.round(p.mark) })),
+    p_fo_trades: book.foTrades.map((t) => ({ ...t, minute: Math.round(t.minute * 1000) / 1000 })),
   });
   if (error) throw error;
   if (data == null) return false;
@@ -232,6 +293,17 @@ function cancel(book: Book, o: Order, reason: string) {
 
 /** Demergers: parent holders receive child shares at the real ratio; the cost is split between the two. */
 function startOfDay(book: Book, ctx: Ctx, day: number, prices: Map<string, DayPrice>, opens: Map<number, number>) {
+  // IPO listing: allotted shares arrive before the open, at the issue price
+  for (const a of book.apps.values()) {
+    const ipo = ctx.ipos.get(a.instrument_id);
+    if (a.status !== "allotted" || !ipo || ipo.listing_day !== day) continue;
+    const qty = (a.allotted_lots ?? 0) * ipo.lot;
+    const held = book.pos(a.instrument_id, "CNC");
+    const q = (held?.qty ?? 0) + qty;
+    book.setPos({ instrument_id: a.instrument_id, product: "CNC", qty: q, avg_price: ((held?.avg_price ?? 0) * (held?.qty ?? 0) + qty * ipo.issue_price) / q });
+    book.setApp({ ...a, status: "listed" });
+    book.ledger.push({ day, kind: "ipo", amount: 0, note: `IPO: ${fmtQty(qty)} ${code(ctx, a.instrument_id)} added to your holdings at ₹${fmtPrice(ipo.issue_price)}` });
+  }
   for (const a of ctx.actions.filter((x) => x.day === day)) {
     const parent = book.pos(a.parent_id, "CNC");
     if (!parent) continue;
@@ -258,9 +330,27 @@ function startOfDay(book: Book, ctx: Ctx, day: number, prices: Map<string, DayPr
   }
 }
 
-/** Net worth after loans. Shares not trading yet count at their first listing price. */
-export function netWorth(book: Book, priceOf: (id: number) => number | null | undefined, opens: Map<number, number>) {
-  let nw = book.acc.cash - book.acc.loan;
+/** After the last subscription day: the draw's result lands, and money for lots not allotted comes back. */
+function allotAtClose(book: Book, ctx: Ctx, day: number) {
+  for (const a of book.apps.values()) {
+    const ipo = ctx.ipos.get(a.instrument_id);
+    if (a.status !== "applied" || !ipo || ipo.close_day !== day) continue;
+    const won = Math.min(a.lots, a.allotted_lots ?? 0);
+    const refund = a.amount - Math.round((a.amount / a.lots) * won);
+    book.acc.cash += refund;
+    book.setApp({ ...a, allotted_lots: won, status: won > 0 ? "allotted" : "not_allotted" });
+    book.ledger.push({
+      day, kind: "ipo", amount: refund,
+      note: won > 0
+        ? `IPO allotment: ${won} lot${won > 1 ? "s" : ""} of ${code(ctx, a.instrument_id)}${refund ? ", the rest refunded" : ""}`
+        : `IPO: not allotted in ${code(ctx, a.instrument_id)}, money refunded`,
+    });
+  }
+}
+
+/** Net worth after loans. Shares not trading yet count at their first listing price; IPO money counts at cost. */
+export function netWorth(book: Book, priceOf: (id: number) => number | null | undefined, opens: Map<number, number>, fo = 0) {
+  let nw = book.acc.cash - book.acc.loan + book.ipoHeld() + fo;
   for (const p of book.positions.values()) {
     const px = priceOf(p.instrument_id) ?? opens.get(p.instrument_id) ?? p.avg_price;
     nw += p.product === "CNC" ? px * p.qty : (px - p.avg_price) * p.qty;
@@ -289,6 +379,9 @@ async function advance(book: Book, ctx: Ctx) {
     for (const r of data ?? []) cuts.set(r.day, Number(r.end_minute));
   }
 
+  const foUs = [...new Set([...book.fo.values()].map((p) => parseKey(p.contract)!.u))];
+  const pr = foUs.length ? await foPricer(foUs, Math.min(acc.settled_day + 1, liveDay ?? Infinity) - 25, target) : null;
+
   for (let d = acc.settled_day + 1; d <= target; d++) {
     if (d > acc.opened_day) {
       startOfDay(book, ctx, d, prices, opens);
@@ -298,19 +391,22 @@ async function advance(book: Book, ctx: Ctx) {
     await processOrders(book, ctx, d, end);
     await squareOff(book, ctx, d, Math.min(SQUARE_OFF_MINUTE, end));
     for (const o of book.open) if (o.status === "open" && o.day <= d) cancel(book, o, "expired");
+    allotAtClose(book, ctx, d);
     if (acc.loan > 0) {
       const interest = Math.round((acc.loan * ctx.rules.loan_rate_pct) / 100);
       acc.loan += interest;
       book.ledger.push({ day: d, kind: "interest", amount: 0, loan_change: interest, note: `Loan interest ${ctx.rules.loan_rate_pct}%` });
     }
+    if (pr) settleFo(book, ctx, pr, d);
     const close = (id: number) => prices.get(`${id}:${d}`)?.c;
-    let nw = netWorth(book, close, opens);
-    if (nw <= 0 && (book.positions.size > 0 || acc.loan > 0) && acc.liquidated_day == null) {
+    let nw = netWorth(book, close, opens, pr ? foValueAtClose(book, pr, d) : 0);
+    if (nw <= 0 && (book.positions.size > 0 || book.fo.size > 0 || acc.loan > 0) && acc.liquidated_day == null) {
       for (const p of [...book.positions.values()]) {
         const px = close(p.instrument_id);
         if (px == null) continue; // not trading yet
         fill(book, ctx, systemOrder(book, p, d, DAY_MINUTES, "liquidation"), px, DAY_MINUTES, "liquidation");
       }
+      if (pr) closeAllFo(book, ctx, pr, d);
       const pay = Math.max(0, Math.min(acc.cash, acc.loan));
       if (pay) {
         acc.cash -= pay;
@@ -318,7 +414,7 @@ async function advance(book: Book, ctx: Ctx) {
         book.ledger.push({ day: d, kind: "repay", amount: -pay, loan_change: -pay, note: "Loan repaid from liquidation" });
       }
       acc.liquidated_day = d;
-      nw = netWorth(book, close, opens);
+      nw = netWorth(book, close, opens, pr ? foValueAtClose(book, pr, d) : 0);
     }
     book.snaps.push({ day: d, net_worth: nw });
     acc.settled_day = d;
@@ -332,6 +428,7 @@ async function advance(book: Book, ctx: Ctx) {
     await processOrders(book, ctx, liveDay, now.minute);
     if (now.minute >= SQUARE_OFF_MINUTE) await squareOff(book, ctx, liveDay, SQUARE_OFF_MINUTE);
   }
+  await markFo(book, ctx, pr ?? undefined);
 }
 
 // ---------------------------------------------------------------- what members can do
@@ -344,7 +441,7 @@ export function available(book: Book, ctx: Ctx) {
     const value = o.limit_price! * o.qty;
     blocked += (o.product === "CNC" ? value : value / lev) + equityCharges(ctx.charges, o.product, "buy", value).total;
   }
-  return Math.floor(book.acc.cash - blocked);
+  return Math.floor(book.acc.cash - blocked - book.foMargin + book.foLoss);
 }
 
 export function closedMessage(now: MarketNow) {
@@ -442,7 +539,9 @@ export async function repay(userId: string, amount: number) {
 export async function resetAccount(userId: string) {
   await mutate(userId, (book, ctx) => {
     for (const o of book.open) if (o.status === "open") cancel(book, o, "cancelled");
+    for (const a of book.apps.values()) book.setApp({ ...a, status: "cancelled" });
     book.positions.clear();
+    book.fo.clear();
     book.ledger.push({ day: ctx.now.completed, kind: "reset", amount: ctx.rules.starting_cash - book.acc.cash, loan_change: -book.acc.loan, note: "Portfolio reset by an admin" });
     Object.assign(book.acc, { cash: ctx.rules.starting_cash, loan: 0, resets: book.acc.resets + 1, reset_day: ctx.now.completed, liquidated_day: null });
   });
@@ -461,7 +560,7 @@ export async function portfolio(userId: string) {
   const live = await livePrices(ctx.now);
   const pending = [...book.positions.values()].filter((p) => !live?.of(p.instrument_id)).map((p) => p.instrument_id);
   const opens = await listingOpens(pending, ctx);
-  const nw = netWorth(book, (id) => live?.of(id), opens);
+  const nw = netWorth(book, (id) => live?.of(id), opens, book.foNow);
   return { book, ctx, live, opens, netWorth: nw, available: available(book, ctx) };
 }
 
@@ -500,8 +599,191 @@ export async function leaderboard() {
     now: ctx.now,
     startingCash: ctx.rules.starting_cash,
     rows: books.map((b) => {
-      const nw = netWorth(b, (id) => live?.of(id), opens);
+      const nw = netWorth(b, (id) => live?.of(id), opens, b.foNow);
       return { user_id: b.acc.user_id, netWorth: nw, week: nw - base(b, wDay), month: nw - base(b, mDay), weekBase: base(b, wDay), monthBase: base(b, mDay), resets: b.acc.resets, liquidated: b.acc.liquidated_day != null };
     }),
   };
+}
+
+// ---------------------------------------------------------------- futures and options
+// No contract table: a contract's price is worked out from its underlying (Black-Scholes for options).
+// Futures are marked to market at every close; whatever is open at expiry settles against the closing price.
+
+export type FoPricer = { close: (u: number, d: number) => number | null; iv: (u: number, d: number) => number };
+
+/** Daily closes of the underlyings for days from..to (finished days only, never the live one). */
+export async function foPricer(us: number[], from: number, to: number): Promise<FoPricer> {
+  const map = new Map<string, number>();
+  from = Math.max(1, from);
+  if (to >= from) {
+    if (us.includes(INDEX)) {
+      const { data, error } = await db().from("market_index_daily").select("day, c").gte("day", from).lte("day", to);
+      if (error) throw error;
+      for (const r of data ?? []) map.set(`${INDEX}:${r.day}`, Number(r.c));
+    }
+    const stocks = us.filter((u) => u !== INDEX);
+    if (stocks.length) for (const [k, v] of await dailyPrices(stocks, from, to)) map.set(k, v.c);
+  }
+  // a stock that stopped trading keeps its last close for a few days
+  const close = (u: number, d: number) => {
+    for (let k = d; k >= Math.max(from, d - 10); k--) {
+      const c = map.get(`${u}:${k}`);
+      if (c != null) return c;
+    }
+    return null;
+  };
+  const iv = (u: number, d: number) => {
+    const cs: number[] = [];
+    for (let k = d - 21; k < d; k++) {
+      const c = map.get(`${u}:${k}`);
+      if (c != null) cs.push(c);
+    }
+    return ivFromCloses(cs);
+  };
+  return { close, iv };
+}
+
+export const spotAt = (d: DayData, u: number, minute: number) => (u === INDEX ? indexAt(d, minute) : priceAt(d, u - 1, minute));
+/** The strike grid is fixed for the day from the previous close, so it doesn't shift while members trade. */
+export const prevOf = (d: DayData, u: number) => (u === INDEX ? d.indexPrev : d.prevClose[u - 1] || priceAt(d, u - 1, 0));
+const foCode = (ctx: Ctx, u: number) => (u === INDEX ? INDEX_CODE : code(ctx, u));
+const label = (ctx: Ctx, c: Contract) => contractLabel(c, foCode(ctx, c.u));
+
+function foRecord(book: Book, contract: string, side: Side, qty: number, lot: number, price: number, charges: number, day: number, minute: number, reason: string | null) {
+  book.foTrades.push({ contract, side, qty, lot, price, charges, day, minute, reason });
+}
+
+/** At day d's close: futures settle the day's move in cash; whatever expires today settles at the close. */
+function settleFo(book: Book, ctx: Ctx, pr: FoPricer, d: number) {
+  let mtm = 0;
+  for (const p of [...book.fo.values()]) {
+    const c = parseKey(p.contract)!;
+    const S = pr.close(c.u, d);
+    if (S == null) continue;
+    const expiring = c.expiry <= d;
+    if (c.kind === "FUT") {
+      const F = foPriceOf(c, S, d, DAY_MINUTES, 0);
+      mtm += (F - p.mark) * p.qty;
+      p.mark = F;
+      if (expiring) {
+        foRecord(book, p.contract, p.qty > 0 ? "sell" : "buy", Math.abs(p.qty), p.lot, F, 0, d, DAY_MINUTES, "expiry");
+        book.fo.delete(p.contract);
+      }
+    } else if (expiring) {
+      const v = Math.max(0, c.kind === "CE" ? S - c.strike! : c.strike! - S);
+      const cash = v * p.qty;
+      book.acc.cash += cash;
+      foRecord(book, p.contract, p.qty > 0 ? "sell" : "buy", Math.abs(p.qty), p.lot, v, 0, d, DAY_MINUTES, "expiry");
+      book.ledger.push({ day: d, kind: "fo", amount: cash, note: v ? `${label(ctx, c)} expired in the money at ₹${fmtPrice(v)}` : `${label(ctx, c)} expired worthless` });
+      book.fo.delete(p.contract);
+    }
+  }
+  if (mtm) {
+    book.acc.cash += mtm;
+    book.ledger.push({ day: d, kind: "fo", amount: mtm, note: "Futures settled to the close (mark-to-market)" });
+  }
+}
+
+/** Open options at day d's close (futures were just settled, so they add nothing). */
+function foValueAtClose(book: Book, pr: FoPricer, d: number) {
+  let v = 0;
+  for (const p of book.fo.values()) {
+    const c = parseKey(p.contract)!;
+    const S = pr.close(c.u, d);
+    if (c.kind !== "FUT" && S != null) v += foPriceOf(c, S, d, DAY_MINUTES, pr.iv(c.u, d)) * p.qty;
+  }
+  return Math.round(v);
+}
+
+function closeAllFo(book: Book, ctx: Ctx, pr: FoPricer, d: number) {
+  for (const p of [...book.fo.values()]) {
+    const c = parseKey(p.contract)!;
+    const S = pr.close(c.u, d);
+    if (S == null) continue;
+    const px = c.kind === "FUT" ? p.mark : foPriceOf(c, S, d, DAY_MINUTES, pr.iv(c.u, d));
+    const cash = c.kind === "FUT" ? 0 : px * p.qty;
+    book.acc.cash += cash;
+    foRecord(book, p.contract, p.qty > 0 ? "sell" : "buy", Math.abs(p.qty), p.lot, px, 0, d, DAY_MINUTES, "liquidation");
+    book.ledger.push({ day: d, kind: "fo", amount: cash, note: `Closed ${label(ctx, c)} (liquidation)` });
+    book.fo.delete(p.contract);
+  }
+}
+
+/** Live value and margin of open F&O, at the moment being played. */
+async function markFo(book: Book, ctx: Ctx, pr?: FoPricer) {
+  book.foMargin = book.foNow = book.foLoss = 0;
+  const { now } = ctx;
+  if (!book.fo.size || now.day < 1) return;
+  const us = [...new Set([...book.fo.values()].map((p) => parseKey(p.contract)!.u))];
+  pr ??= await foPricer(us, now.day - 25, now.completed);
+  const d = await loadDay(now.day);
+  for (const p of book.fo.values()) {
+    const c = parseKey(p.contract)!;
+    const S = spotAt(d, c.u, now.minute) ?? pr.close(c.u, now.day - 1);
+    if (S == null) continue;
+    const px = foPriceOf(c, S, now.day, now.minute, pr.iv(c.u, now.day));
+    if (c.kind === "FUT") {
+      const u = (px - p.mark) * p.qty;
+      book.foNow += u;
+      book.foLoss += Math.min(0, u);
+    } else book.foNow += px * p.qty;
+    book.foMargin += marginPerUnit(c, p.qty, S, px) * Math.abs(p.qty);
+  }
+  book.foMargin = Math.ceil(book.foMargin);
+  book.foNow = Math.round(book.foNow);
+  book.foLoss = Math.round(book.foLoss);
+}
+
+/** One F&O order at the live price. Futures: the open position is settled to the trade price first. */
+async function foTrade(book: Book, ctx: Ctx, key: string, side: Side, lots: number) {
+  const { now } = ctx;
+  if (now.status !== "open" || now.minute >= DAY_MINUTES) throw new Error(closedMessage(now));
+  const c = parseKey(key);
+  if (!c || (c.u !== INDEX && !ctx.inst.has(c.u))) throw new Error("That contract doesn't exist.");
+  const held = book.fo.get(key);
+  if (!held && !tradable(c, now.day, ctx.clock.total_days)) throw new Error("That contract isn't trading. Pick one from the list.");
+  if (!Number.isInteger(lots) || lots < 1 || lots > 50) throw new Error("Lots must be a whole number from 1 to 50.");
+  const d = await loadDay(now.day);
+  const S = spotAt(d, c.u, now.minute);
+  if (S == null) throw new Error(`${foCode(ctx, c.u)} isn't trading today.`);
+  const pr = await foPricer([c.u], now.day - 45, now.completed);
+  let lot = held?.lot;
+  if (!lot) {
+    const lc = pr.close(c.u, lotDay(c.expiry));
+    if (lc == null) throw new Error(`${foCode(ctx, c.u)} has no futures and options for that expiry.`);
+    lot = lotSize(lc);
+  }
+  if (c.kind !== "FUT" && !held && !validStrike(c.strike!, prevOf(d, c.u) ?? S)) throw new Error("Pick a strike from today's option chain.");
+
+  const px = foPriceOf(c, S, now.day, now.minute, pr.iv(c.u, now.day));
+  const q = lots * lot * (side === "buy" ? 1 : -1);
+  const cur = held?.qty ?? 0;
+  const ch = foCharges(ctx.charges, c.kind !== "FUT", side, px * Math.abs(q)).total;
+  // futures: settle the open position to this price; options: the premium changes hands
+  const cash = -ch + (c.kind === "FUT" ? (px - (held?.mark ?? px)) * cur : -px * q);
+  const next = cur + q;
+  const reducing = cur !== 0 && Math.abs(next) < Math.abs(cur) && Math.sign(next) !== -Math.sign(cur);
+  const avg = cur === 0 || Math.sign(next) !== Math.sign(cur) ? px : Math.abs(next) > Math.abs(cur) ? (held!.avg_price * cur + px * q) / next : held!.avg_price;
+  book.acc.cash += Math.round(cash);
+  book.setFo({ contract: key, qty: next, lot, avg_price: avg, mark: px });
+  foRecord(book, key, side, Math.abs(q), lot, px, ch, now.day, now.minute, null);
+  const verb = side === "buy" ? "Bought" : "Sold";
+  const what = `${lots} lot${lots > 1 ? "s" : ""} of ${label(ctx, c)} at ₹${fmtPrice(px)}`;
+  book.ledger.push({ day: now.day, kind: "fo", amount: Math.round(cash), note: `${verb} ${what}` });
+  await markFo(book, ctx);
+  const left = available(book, ctx);
+  if (!reducing && left < 0) throw new Error(`Not enough margin: you'd be ${inr(-left)} short. Close something or try fewer lots.`);
+  return `${verb} ${what} (${fmtQty(lots * lot)} units).`;
+}
+
+export async function placeFoOrder(userId: string, key: string, side: Side, lots: number) {
+  return (await mutate(userId, (book, ctx) => foTrade(book, ctx, key, side, lots))).result;
+}
+
+export async function exitFo(userId: string, key: string) {
+  return (await mutate(userId, (book, ctx) => {
+    const p = book.fo.get(key);
+    if (!p) return "That position is already closed.";
+    return foTrade(book, ctx, key, p.qty > 0 ? "sell" : "buy", Math.abs(p.qty) / p.lot);
+  })).result;
 }

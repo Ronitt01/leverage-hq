@@ -67,6 +67,24 @@ export async function resumeMarket(): Promise<ActionState> {
   });
 }
 
+export async function setGmp(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireRole();
+    const id = Number(str(fd, "instrument_id"));
+    const raw = str(fd, "gmp").replace(/[,₹s]/g, "");
+    const clear = fd.get("clear") != null || raw === "";
+    const value = clear ? null : Math.round(Number(raw) * 100);
+    if (value != null && (!Number.isFinite(value) || Math.abs(value) > 1e9)) throw new Error("Enter the GMP in rupees per share, for example 45 or -12.");
+    const { error } = await createAdminClient().from("market_ipos")
+      .update({ gmp_override: value, gmp_override_at: clear ? null : new Date().toISOString() }).eq("instrument_id", id);
+    if (error) throw error;
+    await audit(me.id, "market.gmp", { type: "ipo", id: String(id) }, undefined, { gmp: value });
+    revalidatePath("/market/ipo");
+    revalidatePath("/admin/market");
+    return clear ? "GMP is back to the computed value." : "GMP updated. Members see it now.";
+  });
+}
+
 const RULES: [string, number, number][] = [["starting_cash", 1000, 1e9], ["loan_limit", 0, 1e9], ["loan_rate_pct", 0, 10], ["mis_leverage", 1, 20]];
 const EQUITY = ["brokerage_pct", "brokerage_min", "brokerage_max", "stt_delivery_pct", "stt_intraday_sell_pct", "exchange_pct", "sebi_pct", "ipft_pct", "stamp_delivery_pct", "stamp_intraday_pct", "dp_charge", "square_off_fee"];
 const FO = ["brokerage_per_order", "stt_futures_sell_pct", "stt_options_sell_pct", "exchange_futures_pct", "exchange_options_pct", "stamp_futures_pct", "stamp_options_pct", "ipft_futures_pct", "ipft_options_pct"];

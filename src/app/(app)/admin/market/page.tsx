@@ -5,7 +5,9 @@ import { Field, Input, Notice, SectionTitle, Select, Tag } from "@/components/ui
 import { ActionForm } from "@/components/form";
 import { getConfig, getNow } from "@/lib/market/data";
 import { simTime } from "@/lib/market/clock";
-import { pauseMarket, resetPortfolio, resumeMarket, saveMarketSettings, startMarket } from "./actions";
+import { ipoBoard } from "@/lib/market/ipo";
+import { inr, price } from "@/lib/market/format";
+import { pauseMarket, resetPortfolio, resumeMarket, saveMarketSettings, setGmp, startMarket } from "./actions";
 
 export const metadata = { title: "Market · Admin" };
 
@@ -26,11 +28,13 @@ const FO: [string, string][] = [
 export default async function MarketAdmin() {
   if (!isAdmin(await requireMe())) notFound();
   const db = createAdminClient();
-  const [{ clock, now }, cfg, accounts, instruments] = await Promise.all([
+  const [{ clock, now }, cfg, accounts, instruments, board] = await Promise.all([
     getNow(), getConfig(),
     db.from("market_accounts").select("user_id, resets, profiles(display_name)").order("created_at"),
     db.from("market_instruments").select("id", { count: "exact", head: true }),
+    ipoBoard(),
   ]);
+  const ipos = board.ipos.filter((i) => i.phase !== "listed");
   const { rules, charges } = cfg;
   const running = now.status === "open" || now.status === "closed";
 
@@ -72,6 +76,34 @@ export default async function MarketAdmin() {
             </ActionForm>
           )}
         </div>
+      </section>
+
+      <section aria-labelledby="gmp-h">
+        <SectionTitle id="gmp-h">IPO grey market</SectionTitle>
+        <p className="-mt-2 mb-4 max-w-2xl text-sm text-muted">
+          Each IPO on the board shows a computed GMP that drifts towards the real listing gain as listing day nears. Set your own figure (rupees per share, negative allowed) to show that instead, or clear it to go back to the computed one. Members never see that it was set by hand.
+        </p>
+        {ipos.length === 0 ? <p className="text-sm text-muted">No IPOs on the board right now.</p> : (
+          <ul className="divide-y divide-line border-y border-line">
+            {ipos.map((i) => (
+              <li key={i.id} className="grid gap-3 py-4 md:grid-cols-[1fr_auto] md:items-end">
+                <div>
+                  <p className="font-display font-semibold">{i.code} <span className="font-sans text-sm font-normal text-muted">{i.name} · issue ₹{price(i.issue_price)} · {i.phase === "open" ? `bidding until Day ${i.close_day}` : i.phase === "upcoming" ? `opens Day ${i.open_day}` : `lists Day ${i.listing_day}`}</span></p>
+                  <p className="num mt-1 text-sm">Showing {inr(i.gmp ?? 0)}{i.gmpManual ? <> <Tag tone="gold">Set by admin</Tag> <span className="text-muted">computed {inr(i.gmpAuto ?? 0)}</span></> : <span className="text-muted"> (computed)</span>}</p>
+                </div>
+                <ActionForm action={setGmp} submit="Set GMP" reset={false} small>
+                  <input type="hidden" name="instrument_id" value={i.id} />
+                  <div className="flex items-end gap-2">
+                    <Field label={`GMP for ${i.code} (₹)`} name={`gmp-${i.id}`}>
+                      <Input id={`gmp-${i.id}`} name="gmp" type="number" step="any" defaultValue={i.gmpManual ? (i.gmp ?? 0) / 100 : ""} placeholder={String((i.gmpAuto ?? 0) / 100)} className="num w-32" />
+                    </Field>
+                    {i.gmpManual && <button type="submit" name="clear" value="1" className="label min-h-11 px-2 text-muted underline underline-offset-4 hover:text-bone">Use computed</button>}
+                  </div>
+                </ActionForm>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section aria-labelledby="reset-h" className="max-w-2xl">

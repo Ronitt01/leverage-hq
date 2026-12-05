@@ -1,4 +1,4 @@
-// Loads the built market data into Supabase: instruments, daily bars, index, demergers and the per-day files.
+// Loads the built market data into Supabase: instruments, daily bars, index, demergers, IPOs and the per-day files.
 // Usage (local):      node --env-file=.env.local scripts/market-load.mjs C:/tmp/leverage-data/out
 // Usage (production): node --env-file=.env.production.local scripts/market-load.mjs C:/tmp/leverage-data/out
 // Never reads secret.json: real names, multipliers and dates stay on the build machine.
@@ -29,6 +29,10 @@ await chunks("market_instruments", csv("instruments.csv"), "id");
 await chunks("market_daily", csv("daily.csv"), "instrument_id,day");
 await chunks("market_index_daily", csv("index.csv"), "day");
 await chunks("market_actions", csv("actions.csv").map(({ day, kind, parent_id, child_id, ratio }) => ({ day, kind, parent_id, child_id, ratio })), "day,parent_id,child_id");
+// IPOs: the admin's GMP override and the draw's results are kept when reloading
+if (fs.existsSync(path.join(dir, "ipos.csv"))) {
+  await chunks("market_ipos", csv("ipos.csv").map((r) => ({ ...r, gmp: String(r.gmp).split(" ").map(Number) })), "instrument_id");
+}
 
 const files = fs.readdirSync(path.join(dir, "days")).filter((f) => f.endsWith(".bin.gz")).sort();
 const skip = process.argv.includes("--skip-existing")

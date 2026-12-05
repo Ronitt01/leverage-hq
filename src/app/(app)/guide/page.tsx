@@ -139,6 +139,8 @@ export default async function Guide() {
           {[
             ["The clock", "Four trading days play every day, at 09:00, 12:00, 15:00 and 18:00 IST, weekends too. Each one runs 09:15 to 15:30 market time, squeezed into three hours. Days are numbered, never dated."],
             ["Trade", "Buy with Delivery to hold overnight, or Intraday for 5× leverage that closes at 15:20. Market or limit orders. No short selling. Charges match a real broker’s."],
+            ["IPOs", "New companies list on the IPOs tab. Apply during the three subscription days; if it’s oversubscribed, a random draw decides who gets a lot. The GMP shows what the grey market expects at listing, and it can be wrong."],
+            ["F&O", "Futures and options on Leverage 100 and the bigger stocks, traded in lots on the F&O tab. Futures settle gains and losses into your cash at every close. Options are priced live, with their Greeks shown in the chain. Leverage 100 gets weekly options. You can sell futures and options short, which blocks margin. Whatever is still open at expiry settles at that day’s close."],
             ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, your positions are sold."],
             ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
           ].map(([t, d]) => (

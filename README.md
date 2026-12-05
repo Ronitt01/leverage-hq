@@ -96,9 +96,12 @@ The market replays real historical intraday prices with the names changed and pr
    ```
 
    This upserts the instruments, daily bars, index and corporate actions, and uploads about 2,900 gzipped day files (~200 MB) to the private `market` storage bucket. Add `--skip-existing` to resume an interrupted upload. It never reads `secret.json`.
+   IPOs come from `ipos.csv` (built by `market-data/3-ipos.mjs`): each stock that listed by IPO inside the replay gets an issue price, lot size, subscription window and a computed GMP. Reloading keeps admins' GMP overrides and finished draws.
 3. **Start it.** An admin opens **Admin → Market**, picks the starting day and presses **Start the market**. Four trading days play every day at 09:00, 12:00, 15:00 and 18:00 IST. Pause and resume from the same page; rules and charges (seeded with Groww's rates) are editable there too.
 
-There is no cron job: each account settles when it's next touched (fills, 15:20 intraday square-off, loan interest, demergers, liquidation), and the leaderboard settles everyone when it's opened.
+Futures and options (stages 3 and 4) need no extra data: contracts are priced on the server from the replayed underlying, futures at spot plus carry and options by Black-Scholes using volatility from the last 20 closes. Leverage 100 has weekly and monthly expiries; stocks have monthly ones.
+
+There is no cron job: each account settles when it's next touched (fills, 15:20 intraday square-off, futures mark-to-market, expiries, loan interest, demergers, liquidation), and the leaderboard settles everyone when it's opened.
 
 ## Where things live
 
@@ -114,7 +117,6 @@ Roles: Super Admin and Admin manage everything; Group Leads run their group's pr
 
 ## Not built yet
 
-- Market stages 2 to 4: IPO board and grey market, futures, options with Greeks
 - Profile photos elsewhere in the app (the photo shows only on the member's own card; chat and lists show initials)
 - Document version history (replacing a file bumps the version and overwrites it)
 - Scheduled reminder emails for task due dates (needs a cron job)

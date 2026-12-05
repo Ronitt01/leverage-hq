@@ -3,8 +3,9 @@ import { revalidatePath } from "next/cache";
 import { requireMe } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { run, str, type ActionState } from "@/lib/server";
-import { borrow, cancelOrder, placeOrder, repay } from "@/lib/market/engine";
+import { borrow, cancelOrder, exitFo, placeFoOrder, placeOrder, repay } from "@/lib/market/engine";
 import { getInstruments } from "@/lib/market/data";
+import { applyIpo, cancelIpo } from "@/lib/market/ipo";
 import { price as fmtPrice, qty as fmtQty } from "@/lib/market/format";
 
 const rupeesToPaise = (s: string) => Math.round(Number(s.replace(/[,₹\s]/g, "")) * 100);
@@ -73,5 +74,43 @@ export async function shareTradeAction(_: ActionState, fd: FormData): Promise<Ac
     await db.from("market_orders").update({ shared_message_id: msg.id }).eq("id", o.id);
     revalidatePath("/market/portfolio");
     return "Shared in #trades.";
+  });
+}
+
+export async function applyIpoAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const msg = await applyIpo(me.id, Number(str(fd, "instrument_id")), Number(str(fd, "lots")));
+    revalidatePath("/market", "layout");
+    return msg;
+  });
+}
+
+export async function cancelIpoAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const msg = await cancelIpo(me.id, Number(str(fd, "instrument_id")));
+    revalidatePath("/market", "layout");
+    return msg;
+  });
+}
+
+export async function placeFoAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const side = str(fd, "side");
+    if (side !== "buy" && side !== "sell") throw new Error("Choose buy or sell.");
+    const msg = await placeFoOrder(me.id, str(fd, "contract"), side, Number(str(fd, "lots")));
+    revalidatePath("/market", "layout");
+    return msg;
+  });
+}
+
+export async function exitFoAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const me = await requireMe();
+    const msg = await exitFo(me.id, str(fd, "contract"));
+    revalidatePath("/market", "layout");
+    return msg;
   });
 }

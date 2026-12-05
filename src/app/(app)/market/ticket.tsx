@@ -9,7 +9,7 @@ import { useLive } from "./live";
 
 type Props = { id: number; code: string; available: number; held: { CNC: number; MIS: number }; charges: ChargeConfig; leverage: number };
 
-function Toggle<T extends string>({ legend, name, value, options, onChange }: { legend: string; name: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+export function Toggle<T extends string>({ legend, name, value, options, onChange }: { legend: string; name: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <fieldset>
       <legend className="label mb-1.5">{legend}</legend>

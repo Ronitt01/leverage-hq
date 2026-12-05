@@ -1,4 +1,4 @@
-// Self-check for the replay clock, the price path and the charges. Run: node src/lib/market/market.check.ts
+// Self-check for the replay clock, the price path, the charges and futures/options pricing. Run: node src/lib/market/market.check.ts
 // Optional: pass a built day file to check it decodes: node src/lib/market/market.check.ts C:/tmp/leverage-data/out/days/0001.bin.gz
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,9 @@ import { anchorForNextSlot, marketNow, simTime, slotOf } from "./clock.ts";
 // @ts-expect-error -- see above
 import { candlesSoFar, indexAt, parseDay, priceAt, sessionSoFar } from "./prices.ts";
 // @ts-expect-error -- see above
-import { equityCharges, squareOffFee } from "./charges.ts";
+import { equityCharges, foCharges, squareOffFee } from "./charges.ts";
+// @ts-expect-error -- see above
+import { blackScholes, futurePrice, ivFromCloses, keyOf, lotDay, lotSize, marginPerUnit, monthlyExpiries, optionExpiries, parseKey, priceOf, strikeStep, strikes, tradable, validStrike, yearsLeft } from "./fo.ts";
 
 // ---- clock: 2026-12-06 is anchor date, day 10 plays in the 09:00 slot
 const at = (iso: string) => Date.parse(iso); // times written in IST below
@@ -92,6 +94,49 @@ assert.equal(equityCharges(cfg, "MIS", "buy", 10_000_000).stt, 0);
 assert.equal(equityCharges(cfg, "MIS", "sell", 10_000_000).stt, 2500);
 assert.equal(equityCharges(cfg, "CNC", "buy", 100_000).brokerage, 500); // ₹1,000 order: 0.1% is ₹1, minimum ₹5
 assert.equal(squareOffFee(cfg), 5900);
+
+// ---- futures and options
+const fo = { brokerage_per_order: 20, stt_futures_sell_pct: 0.05, stt_options_sell_pct: 0.15, exchange_futures_pct: 0.00173, exchange_options_pct: 0.03503, stamp_futures_pct: 0.002, stamp_options_pct: 0.003, ipft_futures_pct: 0.0001, ipft_options_pct: 0.0005 };
+const fc = foCharges({ ...cfg, fo }, true, "sell", 1_000_000); // ₹10,000 of premium sold
+assert.equal(fc.brokerage, 2000);
+assert.equal(fc.stt, 1500);
+assert.equal(fc.stamp, 0);
+assert.equal(foCharges({ ...cfg, fo }, false, "buy", 10_000_000).stamp, 200);
+for (const k of ["FUT:0:2420", "CE:3:2420:145000", "PE:0:2405:7200000"]) assert.equal(keyOf(parseKey(k)!), k);
+for (const bad of ["FUT:0:2420:100", "CE:3:2420", "XX:1:2", "CE:1:2:-5"]) assert.equal(parseKey(bad), null);
+assert.deepEqual(monthlyExpiries(2401, 2905), [2420, 2440]);
+assert.deepEqual(monthlyExpiries(2420, 2905), [2420, 2440]); // expiry day still trades
+assert.deepEqual(monthlyExpiries(2890, 2905), [2900]);
+assert.deepEqual(optionExpiries(0, 2401, 2905), [2405, 2410, 2420]);
+assert.deepEqual(optionExpiries(0, 2416, 2905), [2420, 2425]);
+assert.deepEqual(optionExpiries(5, 2401, 2905), [2420, 2440]);
+assert.ok(tradable(parseKey("FUT:3:2440")!, 2401, 2905) && !tradable(parseKey("FUT:3:2460")!, 2401, 2905));
+assert.equal(lotDay(2420), 2379);
+assert.equal(lotSize(144_600), 100); // ₹1,446 stock: about ₹1.5 lakh a lot
+assert.equal(lotSize(7_200_000), 2); // index at 72,000
+assert.equal(strikeStep(144_600), 500); // ₹5 strikes
+assert.equal(strikeStep(7_200_000), 25_000); // 250-point strikes
+assert.equal(strikes(144_600).length, 21);
+assert.ok(validStrike(145_000, 144_600) && !validStrike(145_100, 144_600) && !validStrike(200_000, 144_600));
+assert.equal(yearsLeft(2420, 2420, 375), 0);
+assert.equal(yearsLeft(2420, 2419, 375), 1 / 252);
+assert.equal(futurePrice(100_000, 0), 100_000);
+{ // put-call parity, Greeks signs, expiry payoff
+  const S = 100_000, K = 102_000, T = 10 / 252, iv = 0.25;
+  const c = blackScholes("CE", S, K, T, iv), p = blackScholes("PE", S, K, T, iv);
+  assert.ok(Math.abs(c.price - p.price - (S - K * Math.exp(-0.065 * T))) < 1);
+  assert.ok(c.delta > 0 && c.delta < 0.5 && p.delta < -0.5 && p.delta > -1);
+  assert.ok(c.gamma > 0 && c.theta < 0 && c.vega > 0);
+  assert.equal(blackScholes("CE", 105_000, K, 0, iv).price, 3_000);
+  assert.equal(blackScholes("PE", 105_000, K, 0, iv).price, 0);
+  assert.equal(priceOf(parseKey("CE:1:2420:102000")!, 105_000, 2420, 375, iv), 3_000); // settles at intrinsic
+  assert.equal(priceOf(parseKey("CE:1:2420:150000")!, 100_000, 2400, 0, iv), 5); // never below one tick before expiry
+}
+assert.equal(ivFromCloses([100, 100, 100]), 0.3); // too little history
+assert.equal(ivFromCloses(Array(21).fill(100)), 0.1); // flat prices hit the floor
+assert.equal(marginPerUnit(parseKey("CE:1:2420:102000")!, 5, 100_000, 2_000), 0); // bought options: premium only
+assert.ok(marginPerUnit(parseKey("CE:1:2420:102000")!, -5, 100_000, 2_000) > 2_000);
+assert.equal(marginPerUnit(parseKey("FUT:0:2420")!, -2, 0, 7_200_000), 864_000);
 
 // ---- a real day file, if given
 if (process.argv[2]) {
