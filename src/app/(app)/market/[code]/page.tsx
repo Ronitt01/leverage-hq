@@ -44,10 +44,37 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
         {notListed ? <p className="text-muted">Starts trading on a later day</p> : <LivePrice id={inst.id} size="lg" />}
       </header>
 
+      {!notListed && <PriceChart key={inst.id} id={inst.id} title={inst.code} />}
+
       <div className="grid gap-8 lg:grid-cols-[1fr_22rem]">
-        <div className="flex min-w-0 flex-col gap-8">
+        <div className="flex min-w-0 flex-col gap-10">
           {!notListed && <DayStats id={inst.id} />}
-          {!notListed && <PriceChart key={inst.id} id={inst.id} title={inst.code} />}
+          <section aria-labelledby="orders-h">
+            <SectionTitle id="orders-h" action={<Link href="/market/portfolio" className="label hover:text-bone">All orders</Link>}>Your orders in {inst.code}</SectionTitle>
+            {!openOrders.length && !fills?.length ? (
+              <Empty title="No orders yet">Orders you place here show up in this list.</Empty>
+            ) : (
+              <ul className="divide-y divide-line border-y border-line">
+                {openOrders.map((o) => (
+                  <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : "delivery"}</span></span>
+                    <CancelOrder id={o.id!} />
+                  </li>
+                ))}
+                {fills?.map((o) => (
+                  <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <span className="text-sm">
+                      <span className="label mr-2">Day {o.day}{o.filled_minute != null && ` · ${simTime(Number(o.filled_minute))}`}</span>
+                      {o.status === "filled"
+                        ? <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} at ₹{price(o.fill_price!)} · {inr(o.fill_price! * o.qty)}{o.reason === "square_off" && " · auto square-off"}</>
+                        : <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired" : "cancelled"}</span>}
+                    </span>
+                    {o.status === "filled" && !o.reason && <ShareTrade id={o.id} shared={!!o.shared_message_id} />}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
         <div className="flex flex-col gap-6">
           {!notListed && (
@@ -78,33 +105,6 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
           </section>
         </div>
       </div>
-
-      <section aria-labelledby="orders-h">
-        <SectionTitle id="orders-h" action={<Link href="/market/portfolio" className="label hover:text-bone">All orders</Link>}>Your orders in {inst.code}</SectionTitle>
-        {!openOrders.length && !fills?.length ? (
-          <Empty title="No orders yet">Orders you place here show up in this list.</Empty>
-        ) : (
-          <ul className="divide-y divide-line border-y border-line">
-            {openOrders.map((o) => (
-              <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : "delivery"}</span></span>
-                <CancelOrder id={o.id!} />
-              </li>
-            ))}
-            {fills?.map((o) => (
-              <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span className="text-sm">
-                  <span className="label mr-2">Day {o.day}{o.filled_minute != null && ` · ${simTime(Number(o.filled_minute))}`}</span>
-                  {o.status === "filled"
-                    ? <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} at ₹{price(o.fill_price!)} · {inr(o.fill_price! * o.qty)}{o.reason === "square_off" && " · auto square-off"}</>
-                    : <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired" : "cancelled"}</span>}
-                </span>
-                {o.status === "filled" && !o.reason && <ShareTrade id={o.id} shared={!!o.shared_message_id} />}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   );
 }
