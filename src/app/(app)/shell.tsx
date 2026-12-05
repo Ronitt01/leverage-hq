@@ -14,6 +14,7 @@ const NAV = [
   { href: "/events", label: "Events" },
   { href: "/news", label: "News & Calendar" },
   { href: "/market", label: "Market" },
+  { href: "/fun", label: "Fun Floor" },
   { href: "/guide", label: "Member guide" },
 ];
 

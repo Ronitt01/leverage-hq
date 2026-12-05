@@ -21,6 +21,7 @@ const AREAS = [
   { href: "/projects", title: "Projects", text: "Club and group task boards. Admins and group leads hand out tasks; move yours from to-do to doing to done." },
   { href: "/events", title: "Events", text: "Club meets and sessions. RSVP going, maybe or not going. A full event still takes a maybe." },
   { href: "/news", title: "News & Calendar", text: "Indian and international headlines, refreshed every 30 minutes, this week’s economic calendar, and links the admins share." },
+  { href: "/fun", title: "Fun Floor", text: "Three short daily games: Chart Call, Higher or Lower and Quick Maths. One go each, new games at midnight IST, a daily board and play streaks." },
 ];
 
 const VISIBILITY = [
