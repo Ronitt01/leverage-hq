@@ -10,7 +10,12 @@ import { parseRss, type Headline } from "./rss";
 export const metadata = { title: "News & Calendar" };
 
 const CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
-const FEEDS = [
+type Feed = { source: string; url: string };
+const INDIA: Feed[] = [
+  { source: "Economic Times", url: "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms" },
+  { source: "Mint", url: "https://www.livemint.com/rss/markets" },
+];
+const WORLD: Feed[] = [
   { source: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories" },
   { source: "CNBC", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114" },
 ];
@@ -36,8 +41,8 @@ async function getCalendar(): Promise<{ events: CalEvent[]; fetchedAt: string } 
   }
 }
 
-async function getHeadlines(): Promise<{ items: Headline[]; failed: string[] }> {
-  const results = await Promise.all(FEEDS.map(async (f) => {
+async function getHeadlines(feeds: Feed[]): Promise<{ items: Headline[]; failed: string[] }> {
+  const results = await Promise.all(feeds.map(async (f) => {
     try {
       const res = await fetch(f.url, { headers: HEADERS, next: FEED_CACHE });
       return res.ok ? parseRss(await res.text(), f.source) : null;
@@ -45,8 +50,8 @@ async function getHeadlines(): Promise<{ items: Headline[]; failed: string[] }> 
       return null;
     }
   }));
-  const items = results.flatMap((r) => r ?? []).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 20);
-  return { items, failed: FEEDS.filter((_, i) => !results[i]).map((f) => f.source) };
+  const items = results.flatMap((r) => r ?? []).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 12);
+  return { items, failed: feeds.filter((_, i) => !results[i]).map((f) => f.source) };
 }
 
 export default async function NewsPage({ searchParams }: PageProps<"/news">) {
@@ -54,9 +59,10 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
   const q = await searchParams;
   const ccy = CURRENCIES.includes(String(q.ccy)) ? String(q.ccy) : "USD";
   const db = await createClient();
-  const [cal, news, links] = await Promise.all([
+  const [cal, india, world, links] = await Promise.all([
     getCalendar(),
-    getHeadlines(),
+    getHeadlines(INDIA),
+    getHeadlines(WORLD),
     db.from("news_links").select("id, title, url, note, created_at").order("created_at", { ascending: false }).limit(30),
   ]);
   const admin = isAdmin(me);
@@ -71,6 +77,11 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
       <PageHeader eyebrow="News & Calendar" title="What moves markets this week.">
         {admin && <ActionForm action={refreshFeeds} submit="Refresh now" variant="secondary" small className="flex flex-col items-start gap-2" />}
       </PageHeader>
+
+      <div className="grid gap-12 md:grid-cols-2">
+        <HeadlineList id="india-h" title="Indian markets" feeds={INDIA} news={india} />
+        <HeadlineList id="world-h" title="International" feeds={WORLD} news={world} />
+      </div>
 
       <div className="grid gap-12 lg:grid-cols-[1.5fr_1fr]">
         <section aria-labelledby="calendar" className="min-w-0">
@@ -127,26 +138,6 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
         </section>
 
         <div className="flex min-w-0 flex-col gap-12">
-          <section aria-labelledby="headlines">
-            <SectionTitle id="headlines">Headlines</SectionTitle>
-            {news.failed.length > 0 && news.items.length > 0 && <p className="mb-3 text-sm text-muted">{news.failed.join(" and ")} didn’t load this time.</p>}
-            {news.items.length ? (
-              <ul className="divide-y divide-line border-y border-line">
-                {news.items.map((h) => (
-                  <li key={h.link}>
-                    <a href={h.link} target="_blank" rel="noopener noreferrer" className="block py-3 hover:text-orange">
-                      <span className="block">{h.title}</span>
-                      <span className="label">{h.source}</span>{h.date && <span className="text-sm text-muted"> · <LocalTime iso={h.date} format="relative" /></span>}<span className="sr-only"> (opens in a new tab)</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            ) : news.failed.length ? (
-              <Notice tone="error">The news feeds didn’t respond. Try again in a few minutes.</Notice>
-            ) : (
-              <Empty title="No headlines right now" />
-            )}
-          </section>
 
           <section aria-labelledby="picks">
             <SectionTitle id="picks">Club picks</SectionTitle>
@@ -182,8 +173,34 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
       </div>
 
       <p className="border-t border-line pt-4 text-sm text-muted">
-        Calendar and headlines come from third parties (Forex Factory, MarketWatch, CNBC) and may be delayed or incomplete. Nothing here is investment advice. <Link href="/league" className="underline hover:text-bone">Test your read in the Skill League.</Link>
+        Calendar and headlines come from third parties (Forex Factory, Economic Times, Mint, MarketWatch, CNBC) and may be delayed or incomplete. Nothing here is investment advice. <Link href="/league" className="underline hover:text-bone">Test your read in the Skill League.</Link>
       </p>
     </div>
+  );
+}
+
+function HeadlineList({ id, title, feeds, news }: { id: string; title: string; feeds: Feed[]; news: { items: Headline[]; failed: string[] } }) {
+  return (
+    <section aria-labelledby={id} className="min-w-0">
+      <SectionTitle id={id}>{title}</SectionTitle>
+      {news.failed.length > 0 && news.items.length > 0 && <p className="mb-3 text-sm text-muted">{news.failed.join(" and ")} didn’t load this time.</p>}
+      {news.items.length ? (
+        <ul className="divide-y divide-line border-y border-line">
+          {news.items.map((h) => (
+            <li key={h.link}>
+              <a href={h.link} target="_blank" rel="noopener noreferrer" className="block py-3 hover:text-orange">
+                <span className="block">{h.title}</span>
+                <span className="label">{h.source}</span>{h.date && <span className="text-sm text-muted"> · <LocalTime iso={h.date} format="relative" /></span>}<span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : news.failed.length ? (
+        <Notice tone="error">{news.failed.join(" and ")} didn’t respond. Try again in a few minutes.</Notice>
+      ) : (
+        <Empty title="No headlines right now" />
+      )}
+      <p className="mt-3 text-sm text-muted">From {feeds.map((f) => f.source).join(" and ")} · refreshes every 4 hours</p>
+    </section>
   );
 }
