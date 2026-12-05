@@ -119,7 +119,7 @@ export function Shell({ me, unread, showAdmin, children }: { me: { id: string; n
         </div>
       )}
 
-      <main id="main" className="min-w-0 px-5 pt-7 pb-36 md:px-10 md:pt-10 md:pb-32 lg:px-16">
+      <main id="main" className="min-w-0 px-5 pt-7 pb-28 md:px-10 md:pt-10 md:pb-16 lg:px-16">
         <div className="mx-auto max-w-6xl">{children}</div>
       </main>
     </div>
