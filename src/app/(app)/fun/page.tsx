@@ -2,9 +2,10 @@ import Link from "next/link";
 import { requireMe } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { finishedSince } from "@/lib/fun/games";
-import { GAMES, istDate, streak, type Game } from "@/lib/fun/pure";
+import { GAMES, SAVER_EVERY, SAVER_MAX, istDate, streakInfo, type Game } from "@/lib/fun/pure";
 import { Empty, SectionTitle, Tag, cx } from "@/components/ui";
 import { GAME_META } from "./parts";
+import { NextGames } from "./countdown";
 
 export const metadata = { title: "Fun Floor" };
 
@@ -23,9 +24,9 @@ export default async function FunFloor() {
   // a day counts towards a streak when any game was finished that day
   const daysBy = new Map<string, string[]>();
   for (const p of plays) daysBy.set(p.user_id, [...(daysBy.get(p.user_id) ?? []), p.day]);
-  const streaks = [...daysBy].map(([id, days]) => ({ id, n: streak(days, today) })).filter((s) => s.n > 0 && name.has(s.id))
+  const streaks = [...daysBy].map(([id, days]) => ({ id, n: streakInfo(days, today).n })).filter((s) => s.n > 0 && name.has(s.id))
     .sort((a, b) => b.n - a.n).slice(0, 10);
-  const mine = streak(daysBy.get(me.id) ?? [], today);
+  const { n: mine, savers } = streakInfo(daysBy.get(me.id) ?? [], today);
   const playedToday = (daysBy.get(me.id) ?? []).includes(today);
 
   const todays = plays.filter((p) => p.day === today && name.has(p.user_id));
@@ -48,11 +49,19 @@ export default async function FunFloor() {
           <span className="label">Your streak</span>
           <span className="num text-6xl font-bold leading-none text-orange">{mine}</span>
           <span className="text-sm text-muted">{mine === 0 ? "Finish any game today to start one" : playedToday ? `day${mine === 1 ? "" : "s"} in a row` : `day${mine === 1 ? "" : "s"}. Play today to keep it`}</span>
+          <span className="mt-3 flex items-center gap-2 text-sm">
+            <span className="label">Streak savers</span>
+            <span aria-hidden="true" className="flex gap-1">
+              {Array.from({ length: SAVER_MAX }, (_, i) => <span key={i} className={cx("block size-3 border", i < savers ? "border-orange bg-orange" : "border-muted")} />)}
+            </span>
+            <span className="sr-only">{savers} of {SAVER_MAX}</span>
+          </span>
+          <span className="max-w-64 text-xs text-muted sm:text-right">Every {SAVER_EVERY} days in a row earns one. It covers a day you miss.</span>
         </p>
       </header>
 
       <section aria-labelledby="games">
-        <SectionTitle id="games">Today’s games</SectionTitle>
+        <SectionTitle id="games" action={<span className="label">New games in <span className="text-bone"><NextGames /></span></span>}>Today’s games</SectionTitle>
         <ul className="grid gap-px border border-line bg-line md:grid-cols-3">
           {GAMES.map((g) => {
             const m = GAME_META[g], score = myToday[g];

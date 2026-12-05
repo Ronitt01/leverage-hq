@@ -3,11 +3,13 @@ import { useState, useTransition } from "react";
 import { Button, ButtonLink, Notice, Tag, cx } from "@/components/ui";
 import { answerHilo, type HiloAnswer, type HiloSide } from "../actions";
 
-type Pair = { metric: "return" | "value"; a: HiloSide; b: HiloSide };
+type Pair = { metric: "return" | "value" | "price"; a: HiloSide; b: HiloSide };
 const question = (metric: Pair["metric"], span: number) =>
-  metric === "value" ? "Which trades more money on an average day?" : `Which had the bigger return over ${span >= 252 ? "the past year" : `the last ${span} trading days`}?`;
+  metric === "value" ? "Which trades more money on an average day?" : metric === "price" ? "Which costs more per share?" : `Which had the bigger return over ${span >= 252 ? "the past year" : `the last ${span} trading days`}?`;
 const crore = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 });
-const fmt = (metric: Pair["metric"], v: number) => (metric === "return" ? `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%` : `₹${crore.format(v / 1e7)} Cr`);
+const rupees = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = (metric: Pair["metric"], v: number) =>
+  metric === "return" ? `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%` : metric === "price" ? `₹${rupees.format(v / 100)}` : `₹${crore.format(v / 1e7)} Cr`;
 
 export function HigherLowerGame({ step: first, finished, pair: firstPair, span }: { step: number; finished: number | null; pair: Pair | null; span: number }) {
   const [step, setStep] = useState(first);

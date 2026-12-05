@@ -16,9 +16,9 @@ export default async function HigherLower() {
   return (
     <div className="flex flex-col gap-8">
       <GameHeader game="hilo">
-        {p && <p className="text-sm text-muted">Figures are from the replay, as of Day {p.asOf}. Up to {HILO_PAIRS} rounds.</p>}
+        {p && <p className="text-sm text-muted">Figures are from the replay, {p.asOf ? `as of the close of Day ${p.asOf}` : `at the open of Day ${p.live}`}. Up to {HILO_PAIRS} rounds.</p>}
       </GameHeader>
-      {!p ? <NotReady game="hilo" /> : (
+      {!p ? <NotReady /> : (
         <HigherLowerGame
           span={p.span ?? 252}
           step={step}

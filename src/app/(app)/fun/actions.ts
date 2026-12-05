@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requireMe } from "@/lib/auth";
-import { HILO_PAIRS, MATHS_SECONDS, getPuzzle, savePlay, startPlay } from "@/lib/fun/games";
+import { HILO_PAIRS, MATHS_SECONDS, getPuzzle, savePlay, startPlay, type Metric } from "@/lib/fun/games";
 import { istDate, mathsCorrect } from "@/lib/fun/pure";
 
 type Result<T = object> = ({ error?: undefined } & T) | { error: string };
@@ -29,7 +29,7 @@ export async function submitChart(picks: unknown): Promise<Result> {
 }
 
 export type HiloSide = { code: string; name: string; sector: string };
-export type HiloAnswer = { correct: boolean; a: number; b: number; done: boolean; score: number; next: { metric: "return" | "value"; a: HiloSide; b: HiloSide } | null };
+export type HiloAnswer = { correct: boolean; a: number; b: number; done: boolean; score: number; next: { metric: Metric; a: HiloSide; b: HiloSide } | null };
 
 export async function answerHilo(step: unknown, choice: unknown): Promise<Result<HiloAnswer>> {
   try {

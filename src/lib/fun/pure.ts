@@ -73,10 +73,26 @@ export function mathsCorrect(q: Pick<MathsQ, "answer" | "tol">, given: string) {
 
 // ---------------------------------------------------------------- streaks
 /** Days in a row (IST) with at least one finished game, counting back from today, or from yesterday if today isn't played yet. */
-export function streak(days: Iterable<string>, today: string) {
+export const SAVER_EVERY = 7, SAVER_MAX = 2;
+
+/**
+ * Streak with savers: every 7 days played in a row earns a saver (hold up to 2), and a saver covers one missed day
+ * so the streak survives it (the covered day doesn't add to the count). Today not played yet never breaks anything.
+ */
+export function streakInfo(days: Iterable<string>, today: string) {
   const set = new Set(days);
-  const back = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-  let d = set.has(today) ? today : back(today), n = 0;
-  while (set.has(d)) { n++; d = back(d); }
-  return n;
+  const sorted = [...set].filter((d) => d <= today).sort();
+  if (!sorted.length) return { n: 0, savers: 0 };
+  const next = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  let n = 0, savers = 0;
+  for (let d = sorted[0]; d <= today; d = next(d)) {
+    if (set.has(d)) {
+      n++;
+      if (n % SAVER_EVERY === 0) savers = Math.min(SAVER_MAX, savers + 1);
+    } else if (d !== today) {
+      if (savers > 0 && n > 0) savers--;
+      else n = 0;
+    }
+  }
+  return { n, savers };
 }

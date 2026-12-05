@@ -1,6 +1,6 @@
 // Assert-based self-check for pure.ts. Run: node src/lib/fun/pure.check.mjs
 import assert from "node:assert/strict";
-import { istDate, mathsCorrect, mathsQuestions, rng, streak } from "./pure.ts";
+import { istDate, mathsCorrect, mathsQuestions, rng, streakInfo } from "./pure.ts";
 
 // same seed, same sequence; different seed, different sequence
 const a = rng("2026-12-05:maths"), b = rng("2026-12-05:maths"), c = rng("2026-12-06:maths");
@@ -32,10 +32,21 @@ assert.equal(mathsCorrect({ answer: 3, tol: 0.1 }, ""), false);
 assert.equal(mathsCorrect({ answer: 3, tol: 0.1 }, "abc"), false);
 
 // streaks
-assert.equal(streak([], "2026-12-05"), 0);
-assert.equal(streak(["2026-12-05", "2026-12-04", "2026-12-03"], "2026-12-05"), 3);
-assert.equal(streak(["2026-12-04", "2026-12-03"], "2026-12-05"), 2, "today not played yet keeps the streak");
-assert.equal(streak(["2026-12-03"], "2026-12-05"), 0, "a missed day breaks it");
-assert.equal(streak(["2026-12-01", "2026-11-30"], "2026-12-01"), 2, "across a month end");
+assert.equal(streakInfo([], "2026-12-05").n, 0);
+assert.equal(streakInfo(["2026-12-05", "2026-12-04", "2026-12-03"], "2026-12-05").n, 3);
+assert.equal(streakInfo(["2026-12-04", "2026-12-03"], "2026-12-05").n, 2, "today not played yet keeps the streak");
+assert.equal(streakInfo(["2026-12-03"], "2026-12-05").n, 0, "a missed day breaks it");
+assert.equal(streakInfo(["2026-12-01", "2026-11-30"], "2026-12-01").n, 2, "across a month end");
+
+// streak savers
+const run = (from, count) => Array.from({ length: count }, (_, i) => new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+assert.deepEqual(streakInfo([], "2026-12-05"), { n: 0, savers: 0 });
+assert.deepEqual(streakInfo(run("2026-12-01", 5), "2026-12-05"), { n: 5, savers: 0 }, "agrees with streak() without savers");
+assert.deepEqual(streakInfo(run("2026-12-01", 4), "2026-12-05"), { n: 4, savers: 0 }, "today not played yet");
+assert.deepEqual(streakInfo(run("2026-12-01", 7), "2026-12-07"), { n: 7, savers: 1 }, "7 in a row earns a saver");
+assert.deepEqual(streakInfo(run("2026-12-01", 7).concat(run("2026-12-09", 2)), "2026-12-10"), { n: 9, savers: 0 }, "the saver covers Dec 8");
+assert.deepEqual(streakInfo(run("2026-12-01", 7).concat(run("2026-12-10", 1)), "2026-12-10"), { n: 1, savers: 0 }, "two missed days: one saved, then broken");
+assert.deepEqual(streakInfo(run("2026-11-01", 28), "2026-11-28"), { n: 28, savers: 2 }, "savers cap at 2");
+assert.deepEqual(streakInfo(["2026-12-01", "2026-12-03"], "2026-12-03"), { n: 1, savers: 0 }, "no saver yet: a gap breaks it");
 
 console.log("fun: all checks passed");
