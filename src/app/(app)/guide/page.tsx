@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { after } from "next/server";
-import { requireMe } from "@/lib/auth";
+import { isAdmin, requireMe } from "@/lib/auth";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { ButtonLink, PageHeader, SectionTitle, cx } from "@/components/ui";
 
@@ -11,16 +11,16 @@ const WEEK = [
   { when: "Every visit", title: "Check the Dashboard", text: "Announcements, the open challenge, your points, tasks and the next event.", href: "/", cta: "Open Dashboard" },
   { when: "Every day", title: "Talk to the club", text: "Chat in the general channel and your group’s private channel.", href: "/community", cta: "Open Community" },
   { when: "Every week", title: "Play the Skill League", text: "Answer the weekly challenge before it closes and climb the leaderboard.", href: "/league", cta: "Open Skill League" },
-  { when: "Every day", title: "Trade the market", text: "Buy and sell stocks in a replayed market with practice money, and climb the leaderboard.", href: "/market", cta: "Open the market" },
+  { when: "Every day", title: "Trade the market", text: "Trade stocks, IPOs, futures and options in a replayed market with practice money, and climb the leaderboard.", href: "/market", cta: "Open the market" },
 ];
 
 const AREAS = [
   { href: "/community", title: "Community", text: "Live chat. Reply, react, share files and @mention people. Announcements are read-only for members." },
-  { href: "/knowledge", title: "Knowledge Hub", text: "Guides and materials the club publishes, sorted by category." },
+  { href: "/knowledge", title: "Knowledge Hub", text: "Guides, templates and reading lists the club publishes, sorted by category. Most come with a file to download." },
   { href: "/league", title: "Skill League", text: "Quizzes are scored instantly. Written cases are scored by admins, with feedback. Deadlines and attempt limits are firm." },
-  { href: "/projects", title: "Projects", text: "Your group’s task boards. Move your own tasks from to-do to doing to done." },
+  { href: "/projects", title: "Projects", text: "Club and group task boards. Admins and group leads hand out tasks; move yours from to-do to doing to done." },
   { href: "/events", title: "Events", text: "Club meets and sessions. RSVP going, maybe or not going. A full event still takes a maybe." },
-  { href: "/news", title: "News & Calendar", text: "Market headlines, the economic calendar and links the admins share." },
+  { href: "/news", title: "News & Calendar", text: "Market headlines and this week’s economic calendar, refreshed every 4 hours, plus links the admins share." },
 ];
 
 const VISIBILITY = [
@@ -37,10 +37,22 @@ const VISIBILITY = [
 const FAQ = [
   ["I forgot my password", "Ask a club admin. They set a new starting password, and you change it on your Profile."],
   ["How do I know when something’s new?", "Watch Notifications in the menu. You’re told about announcements, new challenges and events, @mentions, scores, badges and tasks given to you. Click one to jump to it."],
+  ["I can’t see my group’s channel", "Group channels show up once an admin adds you to the group. Ask a club admin which group you’re in."],
+  ["Who gives me tasks?", "Admins and group leads assign tasks in Projects. You’ll get a notification, and the task shows on your Dashboard."],
   ["Why can’t I post in Announcements?", "It’s for admins, so club news doesn’t get buried. Chat in the general channel or your group’s channel instead."],
   ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each challenge; there’s a new one most weeks."],
   ["Is the trading real?", "No. The market replays real past prices with the company names changed and the prices scaled, so nobody can look up what happens next. All the money is practice money."],
   ["Why did my intraday trade close by itself?", "Intraday positions close automatically at 15:20 market time, with a ₹50 + GST fee, just like at a real broker. Use Delivery to hold overnight."],
+];
+
+const ADMIN = [
+  ["Members", "Add one member, or many at once with Add many: paste one name per line and the app makes IDs and passwords you can download as a CSV. Share each password privately; members then change it on their Profile."],
+  ["Roles", "Change a role straight from the members list: pick it and press Save. Only a Super Admin can make or change admins, and there’s always at least one Super Admin."],
+  ["Groups", "Create groups and add members to them. Each group gets a private channel only its members and the admins can see."],
+  ["Content", "Post announcements, publish to the Knowledge Hub, create events and Skill League challenges, and score written answers with feedback."],
+  ["Projects", "Create projects and assign tasks. Members can only move tasks given to them."],
+  ["News", "Headlines and the calendar refresh every 4 hours. Press Refresh now on News & Calendar to fetch them sooner."],
+  ["Market", "Start, pause or resume the replay on Admin → Market. Everyone starts with the same practice money when it begins."],
 ];
 
 export default async function Guide() {
@@ -138,10 +150,10 @@ export default async function Guide() {
         <ol className="divide-y divide-line border-y border-line">
           {[
             ["The clock", "Four trading days play every day, at 09:00, 12:00, 15:00 and 18:00 IST, weekends too. Each one runs 09:15 to 15:30 market time, squeezed into three hours. Days are numbered, never dated."],
-            ["Trade", "Buy with Delivery to hold overnight, or Intraday for 5× leverage that closes at 15:20. Market or limit orders. No short selling. Charges match a real broker’s."],
+            ["Trade", "Buy with Delivery to hold overnight, or Intraday for 5× leverage that closes at 15:20. Market or limit orders. Shares can’t be sold short (only futures and options can). Charges match a real broker’s."],
             ["IPOs", "New companies list on the IPOs tab. Apply during the three subscription days; if it’s oversubscribed, a random draw decides who gets a lot. The GMP shows what the grey market expects at listing, and it can be wrong."],
             ["F&O", "Futures and options on Leverage 100 and the bigger stocks, traded in lots on the F&O tab. Futures settle gains and losses into your cash at every close. Options are priced live, with their Greeks shown in the chain. Leverage 100 gets weekly options. You can sell futures and options short, which blocks margin. Whatever is still open at expiry settles at that day’s close."],
-            ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, your positions are sold."],
+            ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, everything is closed, futures and options included, and the cash repays your loan."],
             ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
           ].map(([t, d]) => (
             <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
@@ -151,6 +163,24 @@ export default async function Guide() {
           ))}
         </ol>
       </section>
+
+      {isAdmin(me) && (
+        <section aria-labelledby="admin-h" className="grid gap-6 md:grid-cols-[1fr_2fr] md:gap-10">
+          <div>
+            <SectionTitle id="admin-h">For admins</SectionTitle>
+            <p className="text-sm text-muted">Only admins see this part. Everything here lives under Admin in the menu, and every change is written to the audit log.</p>
+            <Link href="/admin" className="label mt-3 inline-block text-bone hover:text-orange">Open Admin</Link>
+          </div>
+          <ol className="divide-y divide-line border-y border-line">
+            {ADMIN.map(([t, d]) => (
+              <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
+                <span className="label text-orange">{t}</span>
+                <span>{d}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       <div className="grid gap-12 lg:grid-cols-2">
         <section aria-labelledby="who-h">
