@@ -6,6 +6,7 @@ import { ActionForm } from "@/components/form";
 import { LocalTime } from "@/components/local-time";
 import { addNewsLink, deleteNewsLink, refreshFeeds } from "./actions";
 import { parseRss, type Headline } from "./rss";
+import { AutoRefresh } from "./auto-refresh";
 
 export const metadata = { title: "News & Calendar" };
 
@@ -22,8 +23,9 @@ const WORLD: Feed[] = [
 // generic client name only; CNBC rejects requests without a browser-like agent
 const HEADERS = { "User-Agent": "Mozilla/5.0 LeverageHQ" };
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "CNY", "All"];
-// Feeds refresh every 4 hours (admins can force it); the tag lets the "Refresh now" action expire both.
+// Headlines refresh every 30 minutes and the calendar every 4 hours; admins can force both with "Refresh now" (shared tag).
 const FEED_CACHE = { revalidate: 4 * 60 * 60, tags: ["news-feeds"] };
+const HEADLINE_CACHE = { revalidate: 30 * 60, tags: ["news-feeds"] };
 const IMPACT_TONE = { High: "red", Medium: "orange", Low: "default", Holiday: "default" } as const;
 
 type CalEvent = { title: string; country: string; date: string; impact: keyof typeof IMPACT_TONE; forecast: string; previous: string; actual?: string };
@@ -41,17 +43,24 @@ async function getCalendar(): Promise<{ events: CalEvent[]; fetchedAt: string } 
   }
 }
 
-async function getHeadlines(feeds: Feed[]): Promise<{ items: Headline[]; failed: string[] }> {
+type News = { items: Headline[]; failed: string[]; fetchedAt: string | null };
+
+async function getHeadlines(feeds: Feed[]): Promise<News> {
+  const fetched: number[] = [];
   const results = await Promise.all(feeds.map(async (f) => {
     try {
-      const res = await fetch(f.url, { headers: HEADERS, next: FEED_CACHE });
-      return res.ok ? parseRss(await res.text(), f.source) : null;
+      const res = await fetch(f.url, { headers: HEADERS, next: HEADLINE_CACHE });
+      if (!res.ok) return null;
+      // the cached response keeps its original Date header, so this is when the feed was really fetched
+      const d = Date.parse(res.headers.get("date") ?? "");
+      fetched.push(Number.isNaN(d) ? Date.now() : d);
+      return parseRss(await res.text(), f.source);
     } catch {
       return null;
     }
   }));
   const items = results.flatMap((r) => r ?? []).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 12);
-  return { items, failed: feeds.filter((_, i) => !results[i]).map((f) => f.source) };
+  return { items, failed: feeds.filter((_, i) => !results[i]).map((f) => f.source), fetchedAt: fetched.length ? new Date(Math.min(...fetched)).toISOString() : null };
 }
 
 export default async function NewsPage({ searchParams }: PageProps<"/news">) {
@@ -74,6 +83,7 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
 
   return (
     <div className="flex flex-col gap-12">
+      <AutoRefresh everyMs={5 * 60 * 1000} />
       <PageHeader eyebrow="News & Calendar" title="What moves markets this week.">
         {admin && <ActionForm action={refreshFeeds} submit="Refresh now" variant="secondary" small className="flex flex-col items-start gap-2" />}
       </PageHeader>
@@ -179,7 +189,7 @@ export default async function NewsPage({ searchParams }: PageProps<"/news">) {
   );
 }
 
-function HeadlineList({ id, title, feeds, news }: { id: string; title: string; feeds: Feed[]; news: { items: Headline[]; failed: string[] } }) {
+function HeadlineList({ id, title, feeds, news }: { id: string; title: string; feeds: Feed[]; news: News }) {
   return (
     <section aria-labelledby={id} className="min-w-0">
       <SectionTitle id={id}>{title}</SectionTitle>
@@ -200,7 +210,7 @@ function HeadlineList({ id, title, feeds, news }: { id: string; title: string; f
       ) : (
         <Empty title="No headlines right now" />
       )}
-      <p className="mt-3 text-sm text-muted">From {feeds.map((f) => f.source).join(" and ")} · refreshes every 4 hours</p>
+      <p className="mt-3 text-sm text-muted">From {feeds.map((f) => f.source).join(" and ")}{news.fetchedAt && <> · updated <LocalTime iso={news.fetchedAt} format="relative" /></>} · refreshes every 30 minutes</p>
     </section>
   );
 }

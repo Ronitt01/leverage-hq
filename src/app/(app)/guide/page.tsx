@@ -20,7 +20,7 @@ const AREAS = [
   { href: "/league", title: "Skill League", text: "Quizzes are scored instantly. Written cases are scored by admins, with feedback. Deadlines and attempt limits are firm." },
   { href: "/projects", title: "Projects", text: "Club and group task boards. Admins and group leads hand out tasks; move yours from to-do to doing to done." },
   { href: "/events", title: "Events", text: "Club meets and sessions. RSVP going, maybe or not going. A full event still takes a maybe." },
-  { href: "/news", title: "News & Calendar", text: "Market headlines and this week’s economic calendar, refreshed every 4 hours, plus links the admins share." },
+  { href: "/news", title: "News & Calendar", text: "Indian and international headlines, refreshed every 30 minutes, this week’s economic calendar, and links the admins share." },
 ];
 
 const VISIBILITY = [
@@ -51,7 +51,7 @@ const ADMIN = [
   ["Groups", "Create groups and add members to them. Each group gets a private channel only its members and the admins can see."],
   ["Content", "Post announcements, publish to the Knowledge Hub, create events and Skill League challenges, and score written answers with feedback."],
   ["Projects", "Create projects and assign tasks. Members can only move tasks given to them."],
-  ["News", "Headlines and the calendar refresh every 4 hours. Press Refresh now on News & Calendar to fetch them sooner."],
+  ["News", "Headlines refresh every 30 minutes and the calendar every 4 hours. Press Refresh now on News & Calendar to fetch them sooner."],
   ["Market", "Start, pause or resume the replay on Admin → Market. Everyone starts with the same practice money when it begins."],
 ];
 
