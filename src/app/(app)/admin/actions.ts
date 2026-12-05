@@ -67,6 +67,72 @@ export async function createMember(_: ActionState, fd: FormData): Promise<Action
   });
 }
 
+export type BulkState = { error?: string; created?: { name: string; username: string; password: string }[]; failed?: { line: string; reason: string }[] } | null;
+
+const PW_CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes (0/O, 1/l/I)
+const newPassword = () => Array.from(crypto.getRandomValues(new Uint32Array(14)), (b) => PW_CHARS[b % PW_CHARS.length]).join("");
+/** "Aarav Shah" -> "aarav.shah" */
+function idFromName(name: string) {
+  const id = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 28).replace(/\.+$/, "");
+  return id.length >= 3 ? id : `${id || "member"}.${id ? "member" : "1"}`.slice(0, 28);
+}
+
+/** One account per line: "Full name", optionally followed by a member ID and an email, comma or tab separated. */
+export async function bulkCreateMembers(_: BulkState, fd: FormData): Promise<BulkState> {
+  try {
+    const me = await requireRole();
+    const role = parseRole(fd, me.role);
+    const groups = groupIds(fd);
+    const lines = str(fd, "people").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return { error: "Add at least one name, one per line." };
+    if (lines.length > 100) return { error: "Add up to 100 people at a time." };
+
+    const db = createAdminClient();
+    const { data: existing, error } = await db.from("profiles").select("username");
+    if (error) throw error;
+    const taken = new Set((existing ?? []).map((p) => p.username));
+    const created: NonNullable<BulkState>["created"] = [];
+    const failed: NonNullable<BulkState>["failed"] = [];
+
+    for (const line of lines) {
+      const [rawName, rawId = "", rawEmail = ""] = line.split(/\t|,/).map((s) => s.trim());
+      const name = rawName.slice(0, 60);
+      const email = rawEmail.toLowerCase() || null;
+      if (!name) { failed.push({ line, reason: "No name." }); continue; }
+      if (email && !EMAIL.test(email)) { failed.push({ line, reason: "That email address doesn’t look right." }); continue; }
+      let username = rawId.toLowerCase();
+      if (username) {
+        // an ID the admin chose is used as given, never changed behind their back
+        if (!USERNAME.test(username)) { failed.push({ line, reason: "Member IDs use 3–32 lowercase letters, numbers, dots, dashes or underscores." }); continue; }
+        if (taken.has(username)) { failed.push({ line, reason: `The member ID “${username}” is taken.` }); continue; }
+      } else {
+        const base = idFromName(name);
+        username = base;
+        for (let n = 2; taken.has(username); n++) username = `${base}${n}`;
+      }
+      const password = newPassword();
+      const { data, error: authErr } = await db.auth.admin.createUser({ email: loginEmail(username), password, email_confirm: true });
+      if (authErr || !data.user) { failed.push({ line, reason: authErr?.message ?? "Could not create the account." }); continue; }
+      const { error: pErr } = await db.from("profiles").insert({ id: data.user.id, username, display_name: name, role, email });
+      if (pErr) {
+        await db.auth.admin.deleteUser(data.user.id); // don't leave a login without a profile
+        failed.push({ line, reason: pErr.message });
+        continue;
+      }
+      if (groups.length) await db.from("group_members").insert(groups.map((group_id) => ({ group_id, user_id: data.user.id })));
+      await audit(me.id, "member.create", { type: "profile", id: data.user.id }, undefined, { username, role, bulk: true });
+      taken.add(username);
+      created.push({ name, username, password });
+    }
+    revalidatePath("/admin/members");
+    return { created, failed };
+  } catch (e) {
+    console.error("[action]", e);
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export async function updateMember(_: ActionState, fd: FormData): Promise<ActionState> {
   return run(async () => {
     const me = await requireRole();

@@ -28,7 +28,10 @@ export default async function Members({ searchParams }: PageProps<"/admin/member
           </label>
           <button className="label min-h-11 px-3 text-bone hover:text-orange">Apply</button>
         </form>
-        <ButtonLink href="/admin/members/new">Add member</ButtonLink>
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink href="/admin/members/bulk" variant="secondary">Add many</ButtonLink>
+          <ButtonLink href="/admin/members/new">Add member</ButtonLink>
+        </div>
       </div>
 
       {error && <Empty title="Couldn’t load members">{error.message}</Empty>}
