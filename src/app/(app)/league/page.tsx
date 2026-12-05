@@ -75,25 +75,27 @@ export default async function LeaguePage() {
 
       <section aria-labelledby="leaderboard-title" id="leaderboard" className="scroll-mt-24">
         <SectionTitle id="leaderboard-title">Leaderboard</SectionTitle>
-        <div className="grid gap-10 lg:grid-cols-3">
+        <div className="grid gap-10 lg:grid-cols-2">
           <Board title="This week" rows={week.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.week_points) }))} meId={me.id} />
           <Board title="Season" rows={season.map((p) => ({ id: p.user_id, name: p.display_name, pts: Number(p.total_points) }))} meId={me.id} />
-          <div>
+          <div className="lg:col-span-2">
             <h3 className="label mb-3">Groups · average per member</h3>
             {groups.data?.length ? (
               <table className="data-table">
-                <thead><tr><th scope="col">#</th><th scope="col">Group</th><th scope="col" className="r">Avg pts</th></tr></thead>
+                <thead><tr><th scope="col">#</th><th scope="col">Group</th><th scope="col" className="r">Week</th><th scope="col" className="r">Season</th></tr></thead>
                 <tbody>
                   {groups.data.map((g, i) => (
                     <tr key={g.group_id}>
                       <td className="num text-muted">{i + 1}</td>
                       <td>{g.name}<span className="block text-sm text-muted">{g.members} member{g.members === 1 ? "" : "s"}</span></td>
+                      <td className="r num">{fmtNum(Number(g.avg_week_points), 1)}</td>
                       <td className="r num">{fmtNum(Number(g.avg_points), 1)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             ) : <Empty title="No groups yet" />}
+            <Link href="/market/leaderboard?view=groups" className="label mt-3 inline-block text-bone hover:text-orange">Groups in the market</Link>
           </div>
         </div>
         <p className="mt-4 text-sm text-muted">Points count your best scored attempt per challenge. Group scores average every member, so group size gives no advantage.</p>

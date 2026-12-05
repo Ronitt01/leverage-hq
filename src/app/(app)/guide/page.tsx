@@ -154,7 +154,7 @@ export default async function Guide() {
             ["IPOs", "New companies list on the IPOs tab. Apply during the three subscription days; if it’s oversubscribed, a random draw decides who gets a lot. The GMP shows what the grey market expects at listing, and it can be wrong."],
             ["F&O", "Futures and options on Leverage 100 and the bigger stocks, traded in lots on the F&O tab. Futures settle gains and losses into your cash at every close. Options are priced live, with their Greeks shown in the chain. Leverage 100 gets weekly options. You can sell futures and options short, which blocks margin. Whatever is still open at expiry settles at that day’s close."],
             ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, everything is closed, futures and options included, and the cash repays your loan."],
-            ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
+            ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Groups are ranked too, by their members’ average, and anyone who hasn’t traded counts as 0%. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
           ].map(([t, d]) => (
             <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
               <span className="label text-orange">{t}</span>
