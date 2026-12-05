@@ -90,6 +90,7 @@ assert.equal(buy.stamp, 1500); // ₹15
 assert.equal(buy.dp, 0);
 assert.equal(buy.total, buy.brokerage + buy.stt + buy.exchange + buy.sebi + buy.ipft + buy.stamp + buy.gst);
 assert.equal(equityCharges(cfg, "CNC", "sell", 10_000_000).dp, 2000);
+assert.deepEqual(equityCharges(cfg, "HOLD", "sell", 10_000_000), equityCharges(cfg, "CNC", "sell", 10_000_000), "takeover shares are charged like delivery");
 assert.equal(equityCharges(cfg, "MIS", "buy", 10_000_000).stt, 0);
 assert.equal(equityCharges(cfg, "MIS", "sell", 10_000_000).stt, 2500);
 assert.equal(equityCharges(cfg, "CNC", "buy", 100_000).brokerage, 500); // ₹1,000 order: 0.1% is ₹1, minimum ₹5

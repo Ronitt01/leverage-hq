@@ -7,6 +7,7 @@ import { borrow, cancelOrder, exitFo, placeFoOrder, placeOrder, repay } from "@/
 import { getInstruments } from "@/lib/market/data";
 import { applyIpo, cancelIpo } from "@/lib/market/ipo";
 import { price as fmtPrice, qty as fmtQty } from "@/lib/market/format";
+import { GAMES_OPEN } from "@/lib/market/games-pure";
 
 const rupeesToPaise = (s: string) => Math.round(Number(s.replace(/[,₹\s]/g, "")) * 100);
 
@@ -14,11 +15,12 @@ export async function placeOrderAction(_: ActionState, fd: FormData): Promise<Ac
   return run(async () => {
     const me = await requireMe();
     const side = str(fd, "side"), product = str(fd, "product"), type = str(fd, "type");
-    if (!["buy", "sell"].includes(side) || !["CNC", "MIS"].includes(product) || !["market", "limit"].includes(type)) throw new Error("Choose buy or sell, delivery or intraday, market or limit.");
+    if (!["buy", "sell"].includes(side) || !["CNC", "MIS", "HOLD"].includes(product) || !["market", "limit"].includes(type)) throw new Error("Choose buy or sell, delivery or intraday, market or limit.");
+    if (product === "HOLD" && !GAMES_OPEN) throw new Error("Takeovers are coming soon. Choose delivery or intraday.");
     const msg = await placeOrder(me.id, {
       instrument_id: Number(str(fd, "instrument_id")),
       side: side as "buy" | "sell",
-      product: product as "CNC" | "MIS",
+      product: product as "CNC" | "MIS" | "HOLD",
       type: type as "market" | "limit",
       qty: Number(str(fd, "qty")),
       limit_price: type === "limit" ? rupeesToPaise(str(fd, "limit_price")) : null,
@@ -68,7 +70,7 @@ export async function shareTradeAction(_: ActionState, fd: FormData): Promise<Ac
     if (!ch) throw new Error("The #trades channel isn't available.");
     const inst = (await getInstruments()).find((i) => i.id === o.instrument_id);
     const note = str(fd, "note").slice(0, 500);
-    const body = `${o.side === "buy" ? "Bought" : "Sold"} ${fmtQty(o.qty)} ${inst?.code} (${inst?.name}) at ₹${fmtPrice(o.fill_price!)}, ${o.product === "MIS" ? "intraday" : "delivery"}, on Day ${o.day}.${note ? `\n\n${note}` : ""}`;
+    const body = `${o.side === "buy" ? "Bought" : "Sold"} ${fmtQty(o.qty)} ${inst?.code} (${inst?.name}) at ₹${fmtPrice(o.fill_price!)}, ${o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "as a takeover stake" : "delivery"}, on Day ${o.day}.${note ? `\n\n${note}` : ""}`;
     const { data: msg, error } = await db.from("messages").insert({ channel_id: ch.id, author_id: me.id, body }).select("id").single();
     if (error) throw error;
     await db.from("market_orders").update({ shared_message_id: msg.id }).eq("id", o.id);

@@ -24,7 +24,7 @@ export default async function Portfolio() {
   const [orders, ledger, foTrades] = await Promise.all([
     db.from("market_orders").select("id, instrument_id, side, product, type, qty, limit_price, fill_price, status, day, minute, filled_minute, charges, reason, shared_message_id")
       .eq("user_id", me.id).neq("status", "open").order("id", { ascending: false }).limit(30),
-    db.from("market_ledger").select("id, day, kind, amount, loan_change, note").eq("user_id", me.id).order("id", { ascending: false }).limit(40),
+    db.from("market_ledger").select("id, day, kind, amount, loan_change, note").eq("user_id", me.id).not("kind", "in", "(takeover,board_fee,deal)").order("id", { ascending: false }).limit(40),
     db.from("market_fo_trades").select("id, contract, side, qty, lot, price, charges, day, minute, reason").eq("user_id", me.id).order("id", { ascending: false }).limit(20),
   ]);
   const foLabel = (k: string) => {
@@ -122,7 +122,7 @@ export default async function Portfolio() {
           <ul className="divide-y divide-line border-y border-line">
             {open.map((o) => (
               <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span>{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : "delivery"} <span className="label ml-2">placed {simTime(o.minute)}</span></span>
+                <span>{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} <span className="label ml-2">placed {simTime(o.minute)}</span></span>
                 <CancelOrder id={o.id!} />
               </li>
             ))}
@@ -142,7 +142,7 @@ export default async function Portfolio() {
                   <span className="text-sm">
                     <span className="label mr-2">Day {o.day}{o.filled_minute != null && ` · ${simTime(Number(o.filled_minute))}`}</span>
                     {o.status === "filled" ? (
-                      <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} <strong className="font-display">{i?.code}</strong> at ₹{price(o.fill_price!)} · {o.product === "MIS" ? "intraday" : "delivery"} · charges {inr(Number(o.charges ?? 0))}
+                      <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} <strong className="font-display">{i?.code}</strong> at ₹{price(o.fill_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} · charges {inr(Number(o.charges ?? 0))}
                         {o.reason === "square_off" && <> <Tag>Auto square-off</Tag></>}{o.reason === "liquidation" && <> <Tag tone="red">Liquidation</Tag></>}</>
                     ) : (
                       <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} {i?.code} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired at the close" : "cancelled"}</span>

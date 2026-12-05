@@ -12,7 +12,7 @@ import { inr, price as fmtPrice, qty as fmtQty } from "./format";
 // end-of-day snapshots) is replayed in order and saved in one atomic commit.
 
 type Account = {
-  user_id: string; cash: number; loan: number; opened_day: number; settled_day: number; version: number;
+  user_id: string; cash: number; fund: number; loan: number; opened_day: number; settled_day: number; version: number;
   resets: number; reset_day: number | null; liquidated_day: number | null;
 };
 export type Position = { instrument_id: number; product: Product; qty: number; avg_price: number };
@@ -149,7 +149,7 @@ async function loadBook(userId: string, ctx: Ctx) {
   ]);
   const a = acc!;
   return new Book(
-    { user_id: a.user_id, cash: Number(a.cash), loan: Number(a.loan), opened_day: a.opened_day, settled_day: a.settled_day, version: a.version, resets: a.resets, reset_day: a.reset_day, liquidated_day: a.liquidated_day },
+    { user_id: a.user_id, cash: Number(a.cash), fund: Number(a.fund), loan: Number(a.loan), opened_day: a.opened_day, settled_day: a.settled_day, version: a.version, resets: a.resets, reset_day: a.reset_day, liquidated_day: a.liquidated_day },
     (pos.data ?? []).map((p) => ({ ...p, avg_price: Number(p.avg_price) })),
     (open.data ?? []).map((o) => ({ ...o, minute: Number(o.minute), limit_price: o.limit_price, filled_minute: o.filled_minute == null ? null : Number(o.filled_minute), charges: o.charges == null ? null : Number(o.charges) })),
     (apps.data ?? []).map((a) => ({ ...a, amount: Number(a.amount) }) as Application),
@@ -187,13 +187,130 @@ export async function mutate<T>(userId: string, fn?: (book: Book, ctx: Ctx) => P
     const ctx = attempt === 0 && shared ? shared : await context();
     if (!shared || attempt > 0) await syncDayLog(ctx.clock, ctx.now);
     const book = await loadBook(userId, ctx);
+    const held = delivery(book);
     await advance(book, ctx);
+    await payBoardFees(book, ctx);
     const result = fn ? await fn(book, ctx) : (undefined as T);
-    if (!book.dirty || (await commit(book))) return { book, ctx, result };
+    if (!book.dirty) return { book, ctx, result };
+    if (await commit(book)) {
+      await syncControl(held, book, ctx);
+      return { book, ctx, result };
+    }
   }
   throw new Error("Your account was busy. Try again.");
 }
 export const settle = (userId: string) => mutate(userId);
+
+// ---------------------------------------------------------------- takeovers
+// Each company has a club float. Hold at least CONTROL_PCT of it in delivery shares, more than anyone else, and you
+// control it; every replay day you end in control pays a board fee into your cash.
+// Takeover stakes are bought with a separate fund (product HOLD), so takeovers never eat into the trading account.
+export const FUND_START = 10_000_000_000; // paise: ₹10 crore; keep in step with the market_accounts.fund default
+export const FLOAT_VALUE = 5_000_000_000; // paise: ₹5 crore of shares at the company's first price, so control costs ~₹1.3 crore
+export const CONTROL_PCT = 26;
+export const BOARD_FEE = 0.0002; // of the float's value at that day's close, per replay day in control
+
+const delivery = (book: Book) => new Map([...book.positions.values()].filter((p) => p.product === "HOLD").map((p) => [p.instrument_id, p.qty]));
+
+/** Float size in shares, fixed by the close on the replay's first day (or the listing day, if later). */
+export async function floats(ids: number[], ctx: Ctx) {
+  const start = Math.max(1, ctx.clock.start_day ?? 1);
+  const byDay = new Map<number, number[]>();
+  for (const id of ids) {
+    const d = Math.max(start, ctx.inst.get(id)?.first_day ?? start);
+    byDay.set(d, [...(byDay.get(d) ?? []), id]);
+  }
+  const out = new Map<number, number>();
+  await Promise.all([...byDay].map(async ([day, list]) => {
+    const { data, error } = await db().from("market_daily").select("instrument_id, c").eq("day", day).in("instrument_id", list);
+    if (error) throw error;
+    for (const r of data ?? []) out.set(r.instrument_id, Math.max(1, Math.round(FLOAT_VALUE / r.c)));
+  }));
+  return out;
+}
+export const controlMin = (float: number) => Math.ceil((float * CONTROL_PCT) / 100);
+
+/** After a save that changed delivery holdings, re-decide control of those companies. */
+async function syncControl(held: Map<number, number>, book: Book, ctx: Ctx) {
+  const now = delivery(book);
+  const ids = [...new Set([...held.keys(), ...now.keys()])].filter((id) => (held.get(id) ?? 0) !== (now.get(id) ?? 0));
+  if (!ids.length) return;
+  // shortcut: a change counts from the day being traded (the next day when shut), not the exact fill day of a limit order filled while catching up
+  const day = ctx.now.status === "open" ? ctx.now.day : ctx.now.completed + 1;
+  const fl = await floats(ids, ctx);
+  for (const id of ids) {
+    const f = fl.get(id);
+    if (!f) continue;
+    const { error } = await db().rpc("market_control_sync", { p_instrument: id, p_day: day, p_min: controlMin(f) });
+    // the trade is already saved; a failed sync only leaves control stale until the next trade in this company
+    if (error) console.error("market_control_sync", id, error.message);
+  }
+}
+
+/** Board fees for every finished day in control since the last payment (the last board_fee ledger day). */
+async function payBoardFees(book: Book, ctx: Ctx) {
+  const upTo = ctx.now.completed;
+  const { data: holds, error } = await db().from("market_control").select("instrument_id, from_day, to_day").eq("user_id", book.acc.user_id).lte("from_day", upTo);
+  if (error) throw error;
+  if (!holds?.length) return;
+  const { data: last, error: e2 } = await db().from("market_ledger").select("day").eq("user_id", book.acc.user_id).eq("kind", "board_fee").order("day", { ascending: false }).limit(1);
+  if (e2) throw e2;
+  const paid = last?.[0]?.day ?? 0;
+  const spans = holds.map((h) => ({ id: h.instrument_id, from: Math.max(h.from_day, paid + 1), to: Math.min(h.to_day == null ? upTo : h.to_day - 1, upTo) })).filter((x) => x.from <= x.to);
+  if (!spans.length) return;
+  const ids = [...new Set(spans.map((x) => x.id))];
+  const [fl, px] = await Promise.all([floats(ids, ctx), dailyPrices(ids, Math.min(...spans.map((x) => x.from)), upTo)]);
+  for (const id of ids) {
+    let fee = 0, first = Infinity, lastDay = 0;
+    for (const x of spans.filter((y) => y.id === id)) for (let d = x.from; d <= x.to; d++) {
+      const c = px.get(`${id}:${d}`)?.c;
+      if (c == null || !fl.get(id)) continue;
+      fee += BOARD_FEE * fl.get(id)! * c;
+      first = Math.min(first, d);
+      lastDay = Math.max(lastDay, d);
+    }
+    if (fee < 1) continue;
+    book.acc.fund += Math.round(fee);
+    book.ledger.push({ day: upTo, kind: "board_fee", amount: Math.round(fee), note: `Board fees for controlling ${code(ctx, id)}, Day ${first}${lastDay > first ? `–${lastDay}` : ""}` });
+  }
+}
+
+export type TakeoverRow = {
+  id: number; code: string; name: string; sector: string; float: number; min: number; price: number | null;
+  controller: string | null; top: number; challenger: number; mine: number;
+};
+/** Every listed company's float, who controls it and the stakes around it, plus each member's fund value and board fees so far. */
+export async function takeovers(userId: string) {
+  const { book, ctx } = await mutate(userId);
+  const listed = [...ctx.inst.values()].filter((i) => i.first_day <= Math.max(ctx.now.day, 1));
+  const [fl, live, pos, ctl, fees, funds] = await Promise.all([
+    floats(listed.map((i) => i.id), ctx),
+    livePrices(ctx.now),
+    db().from("market_positions").select("instrument_id, user_id, qty").eq("product", "HOLD"),
+    db().from("market_control").select("instrument_id, user_id").is("to_day", null),
+    db().from("market_ledger").select("user_id, amount").eq("kind", "board_fee"),
+    db().from("market_accounts").select("user_id, fund"),
+  ]);
+  for (const r of [pos, ctl, fees, funds]) if (r.error) throw r.error;
+  const mine = delivery(book);
+  const holders = new Map<number, { user_id: string; qty: number }[]>();
+  for (const p of pos.data ?? []) holders.set(p.instrument_id, [...(holders.get(p.instrument_id) ?? []), p]);
+  const boss = new Map((ctl.data ?? []).map((c) => [c.instrument_id, c.user_id]));
+  const rows: TakeoverRow[] = listed.filter((i) => fl.has(i.id)).map((i) => {
+    const hs = (holders.get(i.id) ?? []).sort((a, b) => b.qty - a.qty);
+    const controller = boss.get(i.id) ?? null;
+    const top = controller ? hs.find((h) => h.user_id === controller)?.qty ?? 0 : 0;
+    const challenger = hs.find((h) => h.user_id !== controller)?.qty ?? 0;
+    return { id: i.id, code: i.code, name: i.name, sector: i.sector, float: fl.get(i.id)!, min: controlMin(fl.get(i.id)!), price: live?.of(i.id) ?? null, controller, top, challenger, mine: mine.get(i.id) ?? 0 };
+  });
+  const earned = new Map<string, number>();
+  for (const f of fees.data ?? []) earned.set(f.user_id, (earned.get(f.user_id) ?? 0) + Number(f.amount));
+  // fund value: cash left in the fund plus takeover stakes at today's price (others' accounts aren't caught up, close enough for a ranking)
+  const worth = new Map((funds.data ?? []).map((a) => [a.user_id, Number(a.fund)]));
+  for (const p of pos.data ?? []) worth.set(p.user_id, (worth.get(p.user_id) ?? 0) + p.qty * (live?.of(p.instrument_id) ?? 0));
+  worth.set(userId, book.acc.fund + [...mine].reduce((t, [id, q]) => t + q * (live?.of(id) ?? 0), 0));
+  return { rows, earned, worth, fund: fundAvailable(book, ctx), now: ctx.now };
+}
 
 // ---------------------------------------------------------------- prices for past days
 type DayPrice = { o: number; c: number };
@@ -226,21 +343,23 @@ function fill(book: Book, ctx: Ctx, o: Order, px: number, minute: number, reason
   const p = book.pos(o.instrument_id, o.product) ?? { instrument_id: o.instrument_id, product: o.product, qty: 0, avg_price: 0 };
   let cash: number;
   if (o.side === "buy") {
-    cash = o.product === "CNC" ? -(value + ch) : -ch;
+    cash = o.product === "MIS" ? -ch : -(value + ch);
     book.setPos({ ...p, qty: p.qty + o.qty, avg_price: (p.avg_price * p.qty + value) / (p.qty + o.qty) });
   } else {
     if (p.qty < o.qty) throw new Error(`Not enough ${code(ctx, o.instrument_id)} to sell.`);
-    cash = o.product === "CNC" ? value - ch : (px - p.avg_price) * o.qty - ch;
+    cash = o.product === "MIS" ? (px - p.avg_price) * o.qty - ch : value - ch;
     book.setPos({ ...p, qty: p.qty - o.qty });
   }
-  book.acc.cash += Math.round(cash);
+  const hold = o.product === "HOLD"; // takeover shares are paid from and into the fund, never the trading cash
+  if (hold) book.acc.fund += Math.round(cash);
+  else book.acc.cash += Math.round(cash);
   Object.assign(o, { status: "filled", fill_price: px, filled_minute: minute, charges: ch, reason: reason ?? o.reason });
   book.touch(o);
   const verb = o.side === "buy" ? "Bought" : "Sold";
   const why = reason === "square_off" ? " (auto square-off)" : reason === "liquidation" ? " (liquidation)" : "";
   book.ledger.push({
-    day: o.day, kind: "trade", amount: Math.round(cash),
-    note: `${verb} ${fmtQty(o.qty)} ${code(ctx, o.instrument_id)} at ₹${fmtPrice(px)} ${o.product === "MIS" ? "intraday" : "delivery"}${why}`,
+    day: o.day, kind: hold ? "takeover" : "trade", amount: Math.round(cash),
+    note: `${verb} ${fmtQty(o.qty)} ${code(ctx, o.instrument_id)} at ₹${fmtPrice(px)} ${o.product === "MIS" ? "intraday" : hold ? "with the takeover fund" : "delivery"}${why}`,
     ...(o.id ? { order_id: o.id } : { order_ref: o.ref }),
   });
 }
@@ -304,8 +423,8 @@ function startOfDay(book: Book, ctx: Ctx, day: number, prices: Map<string, DayPr
     book.setApp({ ...a, status: "listed" });
     book.ledger.push({ day, kind: "ipo", amount: 0, note: `IPO: ${fmtQty(qty)} ${code(ctx, a.instrument_id)} added to your holdings at ₹${fmtPrice(ipo.issue_price)}` });
   }
-  for (const a of ctx.actions.filter((x) => x.day === day)) {
-    const parent = book.pos(a.parent_id, "CNC");
+  for (const a of ctx.actions.filter((x) => x.day === day)) for (const kind of ["CNC", "HOLD"] as const) {
+    const parent = book.pos(a.parent_id, kind);
     if (!parent) continue;
     const child = ctx.inst.get(a.child_id)!;
     const childRef = child.first_day < day ? prices.get(`${a.child_id}:${day - 1}`)?.c : opens.get(a.child_id);
@@ -315,16 +434,17 @@ function startOfDay(book: Book, ctx: Ctx, day: number, prices: Map<string, DayPr
     const whole = Math.floor(exact + 1e-9);
     const share = Math.min(0.9, (a.ratio * childRef) / parentPrev);
     const cashForFraction = Math.round((exact - whole) * childRef);
-    const held = book.pos(a.child_id, "CNC");
+    const held = book.pos(a.child_id, kind);
     const childCost = parent.avg_price * parent.qty * share;
     if (whole > 0) {
       const q = (held?.qty ?? 0) + whole;
-      book.setPos({ instrument_id: a.child_id, product: "CNC", qty: q, avg_price: ((held?.avg_price ?? 0) * (held?.qty ?? 0) + childCost) / q });
+      book.setPos({ instrument_id: a.child_id, product: kind, qty: q, avg_price: ((held?.avg_price ?? 0) * (held?.qty ?? 0) + childCost) / q });
     }
     book.setPos({ ...parent, avg_price: parent.avg_price * (1 - share) });
-    book.acc.cash += cashForFraction;
+    if (kind === "HOLD") book.acc.fund += cashForFraction;
+    else book.acc.cash += cashForFraction;
     book.ledger.push({
-      day, kind: "demerger", amount: cashForFraction,
+      day, kind: kind === "HOLD" ? "takeover" : "demerger", amount: cashForFraction,
       note: `Demerger: ${fmtQty(whole)} ${child.code} for your ${fmtQty(parent.qty)} ${code(ctx, a.parent_id)}${cashForFraction ? `, plus ${inr(cashForFraction)} for the fraction` : ""}${child.first_day > day ? ". It starts trading later." : ""}`,
     });
   }
@@ -348,12 +468,13 @@ function allotAtClose(book: Book, ctx: Ctx, day: number) {
   }
 }
 
-/** Net worth after loans. Shares not trading yet count at their first listing price; IPO money counts at cost. */
+/** Trading net worth after loans (the takeover fund is kept apart). Shares not trading yet count at their first listing price; IPO money counts at cost. */
 export function netWorth(book: Book, priceOf: (id: number) => number | null | undefined, opens: Map<number, number>, fo = 0) {
   let nw = book.acc.cash - book.acc.loan + book.ipoHeld() + fo;
   for (const p of book.positions.values()) {
+    if (p.product === "HOLD") continue;
     const px = priceOf(p.instrument_id) ?? opens.get(p.instrument_id) ?? p.avg_price;
-    nw += p.product === "CNC" ? px * p.qty : (px - p.avg_price) * p.qty;
+    nw += p.product === "MIS" ? (px - p.avg_price) * p.qty : px * p.qty;
   }
   return Math.round(nw);
 }
@@ -400,8 +521,9 @@ async function advance(book: Book, ctx: Ctx) {
     if (pr) settleFo(book, ctx, pr, d);
     const close = (id: number) => prices.get(`${id}:${d}`)?.c;
     let nw = netWorth(book, close, opens, pr ? foValueAtClose(book, pr, d) : 0);
-    if (nw <= 0 && (book.positions.size > 0 || book.fo.size > 0 || acc.loan > 0) && acc.liquidated_day == null) {
-      for (const p of [...book.positions.values()]) {
+    const trading = [...book.positions.values()].filter((p) => p.product !== "HOLD");
+    if (nw <= 0 && (trading.length > 0 || book.fo.size > 0 || acc.loan > 0) && acc.liquidated_day == null) {
+      for (const p of trading) {
         const px = close(p.instrument_id);
         if (px == null) continue; // not trading yet
         fill(book, ctx, systemOrder(book, p, d, DAY_MINUTES, "liquidation"), px, DAY_MINUTES, "liquidation");
@@ -437,11 +559,22 @@ export function available(book: Book, ctx: Ctx) {
   let blocked = 0;
   for (const p of book.positions.values()) if (p.product === "MIS") blocked += (p.qty * p.avg_price) / lev;
   for (const o of book.open) {
-    if (o.status !== "open" || o.side !== "buy") continue;
+    if (o.status !== "open" || o.side !== "buy" || o.product === "HOLD") continue;
     const value = o.limit_price! * o.qty;
     blocked += (o.product === "CNC" ? value : value / lev) + equityCharges(ctx.charges, o.product, "buy", value).total;
   }
   return Math.floor(book.acc.cash - blocked - book.foMargin + book.foLoss);
+}
+
+/** Takeover fund not tied up in open takeover buy orders. */
+export function fundAvailable(book: Book, ctx: Ctx) {
+  let blocked = 0;
+  for (const o of book.open) {
+    if (o.status !== "open" || o.side !== "buy" || o.product !== "HOLD") continue;
+    const value = o.limit_price! * o.qty;
+    blocked += value + equityCharges(ctx.charges, "HOLD", "buy", value).total;
+  }
+  return Math.floor(book.acc.fund - blocked);
 }
 
 export function closedMessage(now: MarketNow) {
@@ -476,16 +609,17 @@ export async function placeOrder(userId: string, input: OrderInput) {
     if (side === "buy") {
       const value = (marketable ? px : L!) * qty;
       const ch = equityCharges(ctx.charges, product, "buy", value).total;
-      const need = (product === "CNC" ? value : Math.ceil(value / ctx.rules.mis_leverage)) + ch;
-      const avail = available(book, ctx);
-      if (need > avail) throw new Error(`Not enough money. This order needs ${inr(need)} and you have ${inr(Math.max(0, avail))} available.`);
+      const need = (product === "MIS" ? Math.ceil(value / ctx.rules.mis_leverage) : value) + ch;
+      const avail = product === "HOLD" ? fundAvailable(book, ctx) : available(book, ctx);
+      if (need > avail) throw new Error(`Not enough money${product === "HOLD" ? " in your takeover fund" : ""}. This order needs ${inr(need)} and you have ${inr(Math.max(0, avail))} available.`);
     } else {
       const held = book.pos(inst.id, product)?.qty ?? 0;
       const selling = book.open.filter((o) => o.status === "open" && o.side === "sell" && o.instrument_id === inst.id && o.product === product).reduce((s, o) => s + o.qty, 0);
       const can = held - selling;
       if (qty > can) {
         throw new Error(can > 0
-          ? `You can sell up to ${fmtQty(can)} ${inst.code} ${product === "CNC" ? "from your holdings" : "intraday"}.`
+          ? `You can sell up to ${fmtQty(can)} ${inst.code} ${product === "CNC" ? "from your holdings" : product === "HOLD" ? "from your takeover stake" : "intraday"}.`
+          : product === "HOLD" ? `Your takeover fund holds no ${inst.code}.`
           : product === "CNC" ? `You don't hold any ${inst.code} to sell. Short selling isn't allowed.` : `You have no intraday ${inst.code} to sell. Short selling isn't allowed.`);
       }
     }
@@ -543,7 +677,7 @@ export async function resetAccount(userId: string) {
     book.positions.clear();
     book.fo.clear();
     book.ledger.push({ day: ctx.now.completed, kind: "reset", amount: ctx.rules.starting_cash - book.acc.cash, loan_change: -book.acc.loan, note: "Portfolio reset by an admin" });
-    Object.assign(book.acc, { cash: ctx.rules.starting_cash, loan: 0, resets: book.acc.resets + 1, reset_day: ctx.now.completed, liquidated_day: null });
+    Object.assign(book.acc, { cash: ctx.rules.starting_cash, fund: FUND_START, loan: 0, resets: book.acc.resets + 1, reset_day: ctx.now.completed, liquidated_day: null });
   });
 }
 

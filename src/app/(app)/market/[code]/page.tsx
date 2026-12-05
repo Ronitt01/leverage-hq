@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { Empty, SectionTitle, Tag } from "@/components/ui";
 import { simTime } from "@/lib/market/clock";
 import { getInstruments } from "@/lib/market/data";
-import { portfolio } from "@/lib/market/engine";
+import { fundAvailable, portfolio } from "@/lib/market/engine";
 import { inr, price, qty as fmtQty, signed } from "@/lib/market/format";
 import { PriceChart } from "../chart";
 import { LivePrice } from "../live";
@@ -23,7 +23,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
   const inst = (await getInstruments()).find((i) => i.code === code);
   if (!inst) notFound();
   const { book, ctx, live, available, opens } = await portfolio(me.id);
-  const pos = { CNC: book.pos(inst.id, "CNC"), MIS: book.pos(inst.id, "MIS") };
+  const pos = { CNC: book.pos(inst.id, "CNC"), MIS: book.pos(inst.id, "MIS"), HOLD: book.pos(inst.id, "HOLD") };
   if (inst.first_day > ctx.now.day && !pos.CNC) notFound(); // not listed yet: don't reveal it
 
   const { data: fills } = await createAdminClient().from("market_orders")
@@ -57,7 +57,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
               <ul className="divide-y divide-line border-y border-line">
                 {openOrders.map((o) => (
                   <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : "delivery"}</span></span>
+                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}</span></span>
                     <CancelOrder id={o.id!} />
                   </li>
                 ))}
@@ -78,22 +78,22 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
         </div>
         <div className="flex flex-col gap-6">
           {!notListed && (
-            <OrderTicket id={inst.id} code={inst.code} available={available} held={{ CNC: pos.CNC?.qty ?? 0, MIS: pos.MIS?.qty ?? 0 }} charges={ctx.charges} leverage={ctx.rules.mis_leverage} />
+            <OrderTicket id={inst.id} code={inst.code} available={available} fund={fundAvailable(book, ctx)} held={{ CNC: pos.CNC?.qty ?? 0, MIS: pos.MIS?.qty ?? 0, HOLD: pos.HOLD?.qty ?? 0 }} charges={ctx.charges} leverage={ctx.rules.mis_leverage} />
           )}
           <section aria-labelledby="pos-h">
             <SectionTitle id="pos-h">Your position</SectionTitle>
-            {!pos.CNC && !pos.MIS ? (
+            {!pos.CNC && !pos.MIS && !pos.HOLD ? (
               <Empty title={`You don’t hold ${inst.code}`} />
             ) : (
               <dl className="divide-y divide-line border-y border-line">
-                {(["CNC", "MIS"] as const).map((p) => {
+                {(["CNC", "MIS", "HOLD"] as const).map((p) => {
                   const x = pos[p];
                   if (!x) return null;
                   const px = last ?? opens.get(inst.id) ?? x.avg_price;
                   const pl = (px - x.avg_price) * x.qty;
                   return (
                     <div key={p} className="grid grid-cols-2 gap-1 py-3 text-sm">
-                      <dt className="label col-span-2">{p === "CNC" ? "Delivery" : "Intraday"}</dt>
+                      <dt className="label col-span-2">{p === "CNC" ? "Delivery" : p === "MIS" ? "Intraday" : "Takeover stake"}</dt>
                       <dt className="text-muted">Shares</dt><dd className="num text-right">{fmtQty(x.qty)}</dd>
                       <dt className="text-muted">Average price</dt><dd className="num text-right">₹{price(x.avg_price)}</dd>
                       <dt className="text-muted">Profit / loss</dt><dd className={`num text-right ${pl >= 0 ? "text-bone" : "text-red"}`}>{signed(Math.round(pl))}</dd>

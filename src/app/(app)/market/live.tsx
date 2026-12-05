@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "@/components/ui";
 import { simTime, type MarketNow } from "@/lib/market/clock";
 import { indexLevel, pct } from "@/lib/market/format";
+import { GAMES_OPEN } from "@/lib/market/games-pure";
 
 export type Quote = [last: number, prevClose: number, high: number, low: number, volume: number];
 // left: ms until nextChange, measured on the server so SSR and hydration agree and client clock skew doesn't matter
@@ -51,9 +52,12 @@ function until(left: number | null) {
 export function MarketBar() {
   const { live, failed } = useLive();
   const path = usePathname();
+  const tabsRef = useRef<HTMLElement>(null);
+  // on phones the later tabs sit off-screen: bring the current one into view
+  useEffect(() => { tabsRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const now = live?.now;
   const idx = live?.index;
-  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "Leaderboard" }];
+  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "Leaderboard" }, { href: "/market/takeovers", label: "Takeovers", soon: true }, { href: "/market/deals", label: "Deal room", soon: true }, { href: "/market/tycoon", label: "Tycoon", soon: true }];
   return (
     <div className="mb-8 border-b border-line">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 pb-4">
@@ -90,13 +94,13 @@ export function MarketBar() {
         </dl>
       </div>
       {failed && <p role="status" className="pb-3 text-sm text-red">Live prices paused: can’t reach the server. Retrying…</p>}
-      <nav aria-label="Market sections" className="flex gap-1 overflow-x-auto overflow-y-hidden">
+      <nav ref={tabsRef} aria-label="Market sections" className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         {tabs.map((t) => {
-          const on = t.href === "/market" ? path === "/market" || /^\/market\/(?!(portfolio|leaderboard|ipo|fo)(\/|$))/.test(path) : path === t.href || path.startsWith(`${t.href}/`);
+          const on = t.href === "/market" ? path === "/market" || /^\/market\/(?!(portfolio|leaderboard|ipo|fo|takeovers|deals|tycoon)(\/|$))/.test(path) : path === t.href || path.startsWith(`${t.href}/`);
           return (
             <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}
               className={cx("-mb-px shrink-0 border-b-2 px-2 py-2.5 font-display text-[13px] font-semibold uppercase tracking-[0.04em] sm:px-3 sm:text-sm sm:tracking-[0.08em]", on ? "border-orange text-orange" : "border-transparent text-muted hover:text-bone")}>
-              {t.label}
+              {t.label}{"soon" in t && !GAMES_OPEN && <span className="ml-1.5 text-[10px] text-muted">Soon</span>}
             </Link>
           );
         })}

@@ -13,20 +13,22 @@ export type ChargeConfig = {
   fo: Record<string, number>;
 };
 
-export type Product = "CNC" | "MIS";
+/** HOLD: delivery shares bought with the takeover fund. They count towards control and are charged like delivery. */
+export type Product = "CNC" | "MIS" | "HOLD";
 export type Side = "buy" | "sell";
 
 export function equityCharges(cfg: ChargeConfig, product: Product, side: Side, value: number) {
   const e = cfg.equity;
+  const delivery = product !== "MIS";
   const pct = (p: number) => (value * p) / 100;
   const brokerage = Math.max(e.brokerage_min * 100, Math.min(e.brokerage_max * 100, pct(e.brokerage_pct)));
-  const stt = product === "CNC" ? pct(e.stt_delivery_pct) : side === "sell" ? pct(e.stt_intraday_sell_pct) : 0;
+  const stt = delivery ? pct(e.stt_delivery_pct) : side === "sell" ? pct(e.stt_intraday_sell_pct) : 0;
   const exchange = pct(e.exchange_pct);
   const sebi = pct(e.sebi_pct);
   const ipft = pct(e.ipft_pct);
-  const stamp = side === "buy" ? pct(product === "CNC" ? e.stamp_delivery_pct : e.stamp_intraday_pct) : 0;
+  const stamp = side === "buy" ? pct(delivery ? e.stamp_delivery_pct : e.stamp_intraday_pct) : 0;
   const gst = ((brokerage + exchange + sebi + ipft) * cfg.gst_pct) / 100;
-  const dp = product === "CNC" && side === "sell" ? e.dp_charge * 100 : 0;
+  const dp = delivery && side === "sell" ? e.dp_charge * 100 : 0;
   const parts = { brokerage, stt, exchange, sebi, ipft, stamp, gst, dp };
   const rounded = Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v)])) as typeof parts;
   return { ...rounded, total: Object.values(rounded).reduce((a, b) => a + b, 0) };
