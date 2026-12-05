@@ -24,5 +24,8 @@ export async function createClient() {
 export function createAdminClient() {
   return createSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false },
+    // Next memoises identical GETs within a render; a re-read after a write (the engine's version-conflict retry)
+    // would get the stale first answer back. A fresh signal per request is Next's documented opt-out.
+    global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? new AbortController().signal }) },
   });
 }
