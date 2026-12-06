@@ -11,7 +11,7 @@ const WEEK = [
   { when: "Every visit", title: "Check the Desk", text: "This week’s call, your position, your book of tasks, the tape and the next bell.", href: "/", cta: "Open the Desk" },
   { when: "Every day", title: "Talk to the club", text: "Chat in the general channel and your group’s private channel.", href: "/community", cta: "Open Community" },
   { when: "Every week", title: "Play the Skill League", text: "Pull the lever on the weekly call before it closes and climb the board.", href: "/league", cta: "Open Skill League" },
-  { when: "Every day", title: "Trade the market", text: "Trade stocks, IPOs, futures and options in a replayed market with practice money, and climb the leaderboard.", href: "/market", cta: "Open the market" },
+  { when: "Every day", title: "Trade the market", text: "Trade stocks, IPOs, futures and options in a replayed market with practice money, post your theses, and climb the leaderboard.", href: "/market", cta: "Open the market" },
 ];
 
 const AREAS = [
@@ -31,6 +31,9 @@ const VISIBILITY = [
   ["Skill League points", "Everyone, on the leaderboard"],
   ["Your trades and holdings", "Only you, unless you share a trade"],
   ["Your market net worth", "Everyone, on the market leaderboard"],
+  ["Your theses and co-signs", "Everyone, on the Theses tab"],
+  ["Your share of the crowd in a stock", "Nobody: only totals across 3 or more members"],
+  ["Money you put in a fund", "You; the fund shows only its total and investor count"],
   ["Time spent in the app", "Club admins, as totals only"],
   ["Password", "Nobody, not even admins"],
 ];
@@ -43,6 +46,9 @@ const FAQ = [
   ["Why can’t I post in Announcements?", "It’s for admins, so club news doesn’t get buried. Chat in the general channel or your group’s channel instead."],
   ["I missed a Skill League deadline", "Late answers aren’t accepted. Check the closing time on each call; there’s a new one most weeks."],
   ["Is the trading real?", "No. The market replays real past prices with the company names changed and the prices scaled, so nobody can look up what happens next. All the money is practice money."],
+  ["Why can’t I post a thesis?", "A thesis goes only on a trade you’re in right now: a delivery holding, or an intraday position while the market is open. Buy or short first, then post it."],
+  ["Why can’t I take my money out of a fund?", "Money put in a fund comes out from the next Monday (IST). If you added money this week, that resets the wait."],
+  ["How do I get a fund or bot licence?", "Fund managers apply on the Funds tab after finishing #1 on the weekly board two weeks in a row. Bot builder access is handed out by admins and trading moderators."],
   ["Why did my intraday trade close by itself?", "Intraday positions close automatically at 15:20 market time, with a ₹50 + GST fee, just like at a real broker. Use Delivery to hold overnight."],
 ];
 
@@ -54,6 +60,8 @@ const ADMIN = [
   ["Projects", "Create projects and assign tasks. Members can only move tasks given to them."],
   ["News", "Headlines refresh every 30 minutes and the calendar every 4 hours. Press Refresh now on News & Calendar to fetch them sooner."],
   ["Market", "Start, pause or resume the replay on Admin → Market. Everyone starts with the same practice money when it begins."],
+  ["Licences", "Admins and trading moderators approve fund manager applications on the Funds tab and grant or take back bot builder access on the Bot league tab. A member who runs a fund with investors can’t be reset."],
+  ["Insider tips", "Admins and trading moderators drop tips on the Insider tips tab. Untick Notify every member to post one quietly."],
 ];
 
 export default async function Guide() {
@@ -156,6 +164,7 @@ export default async function Guide() {
             ["F&O", "Futures and options on Leverage 100 and the bigger stocks, traded in lots on the F&O tab. Futures settle gains and losses into your cash at every close. Options are priced live, with their Greeks shown in the chain. Leverage 100 gets weekly options. You can sell futures and options short, which blocks margin. Whatever is still open at expiry settles at that day’s close."],
             ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, everything is closed, futures and options included, and the cash repays your loan."],
             ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Groups are ranked too, by their members’ average, and anyone who hasn’t traded counts as 0%. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
+            ["Insider tips", "Three tipsters drop calls on stocks. Some know what they’re talking about and some don’t. Every tip is stamped right or wrong once it plays out, so you can learn who to trust."],
             ["The floor", "See where the club is crowded in each stock, long against short, and read the floor report posted in #trades after every day. Only totals across at least 3 members are ever shown."],
             ["Theses", "Once you’re in a trade, post your thesis: stop, target, timeframe and why. The replay scores it, and your record of calls sits apart from your profit. Others can co-sign the ones they back."],
             ["Funds", "Finish #1 on the weekly board two weeks in a row and you can apply for a fund manager’s licence. A fund follows its manager’s own portfolio; members buy units, can take money out from the next week, and pay the manager a cut of any profit."],
