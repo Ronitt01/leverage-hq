@@ -6,6 +6,7 @@ import { indexAt, priceAt, type DayData } from "./prices";
 import { equityCharges, foCharges, squareOffFee, type ChargeConfig, type Product, type Side } from "./charges";
 import { INDEX, INDEX_CODE, contractLabel, ivFromCloses, lotDay, lotSize, marginPerUnit, parseKey, priceOf as foPriceOf, tradable, validStrike, type Contract } from "./fo";
 import { inr, price as fmtPrice, qty as fmtQty } from "./format";
+import { GAMES_OPEN } from "./games-pure";
 
 // "Settle on read": nothing runs on a timer. Whenever a member's account is touched, everything that
 // should have happened since the last visit (limit fills, 15:20 square-off, loan interest, demergers,
@@ -232,6 +233,7 @@ export const controlMin = (float: number) => Math.ceil((float * CONTROL_PCT) / 1
 
 /** After a save that changed delivery holdings, re-decide control of those companies. */
 async function syncControl(held: Map<number, number>, book: Book, ctx: Ctx) {
+  if (!GAMES_OPEN) return; // no takeover stakes can exist while the games are closed
   const now = delivery(book);
   const ids = [...new Set([...held.keys(), ...now.keys()])].filter((id) => (held.get(id) ?? 0) !== (now.get(id) ?? 0));
   if (!ids.length) return;
@@ -249,6 +251,8 @@ async function syncControl(held: Map<number, number>, book: Book, ctx: Ctx) {
 
 /** Board fees for every finished day in control since the last payment (the last board_fee ledger day). */
 async function payBoardFees(book: Book, ctx: Ctx) {
+  // closed games: skip the games tables entirely, so the market runs even where their migration isn't applied yet
+  if (!GAMES_OPEN) return;
   const upTo = ctx.now.completed;
   const { data: holds, error } = await db().from("market_control").select("instrument_id, from_day, to_day").eq("user_id", book.acc.user_id).lte("from_day", upTo);
   if (error) throw error;
