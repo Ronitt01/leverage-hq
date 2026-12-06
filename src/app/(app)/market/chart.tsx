@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CandlestickSeries, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type ISeriesApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp } from "lightweight-charts";
 import { cx } from "@/components/ui";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/market/indicators";
+import { TrendLines, type Anchor, type Line } from "./trendlines";
 
 type Bar = { t: number; o?: number; h?: number; l?: number; c: number; v?: number };
 const RANGES = [["1d", "1D"], ["1m", "1M"], ["6m", "6M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]] as const;
@@ -19,6 +20,8 @@ const INDICATORS = [
 ] as const;
 type Ind = (typeof INDICATORS)[number]["id"];
 const SAVED = "leverage.chart.indicators";
+// trendlines are saved per stock, apart for the 1D chart (5-minute bars) and the daily ranges, since their times differ
+const LINES = "leverage.chart.lines";
 
 // the picked indicators live in localStorage, so they follow the member from stock to stock (and across tabs)
 const subscribe = (cb: () => void) => {
@@ -74,6 +77,17 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
 
   const saved = useSyncExternalStore(subscribe, () => localStorage.getItem(SAVED) ?? "[]", () => "[]");
   const on = useMemo(() => parse(saved), [saved]);
+  const linesKey = `${LINES}.${id}.${range === "1d" ? "day" : "daily"}`;
+  const rawLines = useSyncExternalStore(subscribe, () => localStorage.getItem(linesKey) ?? "[]", () => "[]");
+  const lines = useMemo<Line[]>(() => { try { return JSON.parse(rawLines); } catch { return []; } }, [rawLines]);
+  const saveLines = (next: Line[]) => {
+    if (next.length) localStorage.setItem(linesKey, JSON.stringify(next)); else localStorage.removeItem(linesKey);
+    window.dispatchEvent(new Event(SAVED));
+  };
+  const [drawing, setDrawing] = useState(false);
+  const [draft, setDraft] = useState<Line | null>(null); // first point fixed, the second follows the pointer
+  const main = useRef<ISeriesApi<SeriesType> | null>(null);
+  const prim = useRef<TrendLines | null>(null);
   const toggle = (k: Ind) => {
     const next = new Set(on);
     if (!next.delete(k)) next.add(k);
@@ -162,6 +176,9 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
     } else {
       plot(bars.map((b) => b.c), "orange", 0, { lineWidth: 2, lastValueVisible: true, priceLineVisible: true, crosshairMarkerVisible: true });
     }
+    main.current = made[0];
+    prim.current ??= new TrendLines(v("gold"), v("muted"));
+    made[0].attachPrimitive(prim.current);
     if (!data.line) {
       const vol = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
       vol.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
@@ -202,8 +219,39 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
     c.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 4 : 1));
     if (data.fit) c.timeScale().fitContent();
 
-    return () => { if (chart.current) made.forEach((s) => chart.current!.removeSeries(s)); };
+    return () => { main.current = null; if (chart.current) made.forEach((s) => chart.current!.removeSeries(s)); };
   }, [data, calc, candles]);
+
+  // keep the drawn lines on the chart, including after the series is rebuilt
+  useEffect(() => { prim.current?.set(lines, draft); }, [lines, draft, data, calc, candles]);
+
+  // drawing: first click fixes one end, the line follows the pointer, the second click sets it
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || !drawing) return;
+    const at = (p: MouseEventParams<Time>): Anchor | null => {
+      if (typeof p.time !== "number" || !p.point || (p.paneIndex ?? 0) !== 0 || !main.current) return null;
+      const price = main.current.coordinateToPrice(p.point.y);
+      return price == null ? null : { t: p.time, p: Math.round(price) };
+    };
+    const click = (p: MouseEventParams<Time>) => {
+      const a = at(p);
+      if (!a) return;
+      if (!draft) { setDraft([a, a]); return; }
+      if (a.t === draft[0].t && a.p === draft[0].p) return; // a line needs two different points
+      const next = [...lines, [draft[0], a] as Line];
+      localStorage.setItem(linesKey, JSON.stringify(next));
+      window.dispatchEvent(new Event(SAVED));
+      setDraft(null);
+      setDrawing(false);
+    };
+    const move = (p: MouseEventParams<Time>) => { const a = draft && at(p); if (a) setDraft([draft[0], a]); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setDraft(null); setDrawing(false); } };
+    c.subscribeClick(click);
+    c.subscribeCrosshairMove(move);
+    document.addEventListener("keydown", esc);
+    return () => { c.unsubscribeClick(click); c.unsubscribeCrosshairMove(move); document.removeEventListener("keydown", esc); };
+  }, [drawing, draft, lines, linesKey]);
 
   // readout follows the crosshair, else the latest bar
   const bars = data?.bars ?? [];
@@ -227,7 +275,7 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
 
   return (
     <section ref={frame} aria-label={`${title} price chart`} className={cx("flex flex-col border border-line bg-night", full && "h-full")}>
-      <div className="flex items-center gap-1 border-b border-line px-2 py-1">
+      <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
         <span className="hidden px-2 font-display text-sm font-semibold uppercase tracking-[0.08em] text-bone sm:block">{title}</span>
         <span aria-hidden className="hidden h-5 w-px bg-line sm:block" />
         <div role="tablist" aria-label="Chart range" className="flex min-w-0 overflow-x-auto">
@@ -274,6 +322,20 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
             </div>
           )}
         </div>
+        <span aria-hidden className="h-5 w-px bg-line" />
+        <button type="button" aria-pressed={drawing} onClick={() => { setDraft(null); setDrawing(!drawing); }} disabled={state !== "ready"} title="Draw a trendline"
+          className={cx(TOOL, "flex items-center gap-1.5 disabled:opacity-40", drawing ? "text-orange" : "text-muted hover:text-bone")}>
+          <svg aria-hidden viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 13 14 3" /><circle cx="2.5" cy="12.5" r="1.5" fill="currentColor" /><circle cx="13.5" cy="3.5" r="1.5" fill="currentColor" /></svg>
+          <span className="hidden sm:inline">Trendline</span><span className="sr-only sm:hidden">Draw a trendline</span>
+        </button>
+        {lines.length > 0 && (
+          <>
+            <button type="button" onClick={() => saveLines(lines.slice(0, -1))} title="Remove the last line" className={cx(TOOL, "hidden text-muted hover:text-bone sm:block")}>Undo</button>
+            <button type="button" onClick={() => saveLines([])} title="Remove all lines on this chart" className={cx(TOOL, "text-muted hover:text-bone")}>
+              Clear<span className="num ml-1 text-orange">{lines.length}</span>
+            </button>
+          </>
+        )}
         <button type="button" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"}
           className={cx(TOOL, "ml-auto grid w-8 place-items-center px-0 text-muted hover:text-bone")}>
           <svg aria-hidden viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -303,6 +365,11 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
               </p>
             ))}
           </div>
+        )}
+        {drawing && (
+          <p role="status" className="pointer-events-none absolute bottom-10 left-1/2 z-10 -translate-x-1/2 border border-line bg-night px-3 py-1.5 text-xs whitespace-nowrap text-bone">
+            {draft ? "Click where the line ends" : "Click where the line starts"} · Esc cancels
+          </p>
         )}
         {state !== "ready" && (
           <p className="absolute inset-0 grid place-items-center text-sm text-muted" role="status">
