@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { requireMe, requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { audit, memberIds, need, notify, run, str, type ActionState } from "@/lib/server";
-import { CHALLENGE_LABEL as CHALLENGE_NAME } from "@/lib/format";
+import { BADGE_LABEL, CHALLENGE_LABEL as CHALLENGE_NAME } from "@/lib/format";
 import { scoreAnswers, type Answer, type ScoredQuestion } from "./scoring";
 
 const TYPES = ["market_iq", "company_detective", "valuation", "macro", "research_pitch"] as const;
@@ -245,9 +245,9 @@ export async function awardBadge(_: ActionState, fd: FormData): Promise<ActionSt
     const { error } = await createAdminClient().from("user_badges").upsert({ user_id: userId, badge, awarded_by: me.id }, { onConflict: "user_id,badge", ignoreDuplicates: true });
     if (error) throw new Error("Could not award the badge.");
     await audit(me.id, "badge.award", { type: "profile", id: userId }, undefined, { badge });
-    await notify([userId], { title: "You earned a badge", body: badge.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), link: "/league#badges" });
+    await notify([userId], { title: "A medal was struck for you", body: `${BADGE_LABEL[badge as keyof typeof BADGE_LABEL]}. It’s on your card now.`, link: "/profile#mint-h" });
     refresh();
-    return "Badge awarded.";
+    return "Medal struck. The member gets a notification.";
   });
 }
 

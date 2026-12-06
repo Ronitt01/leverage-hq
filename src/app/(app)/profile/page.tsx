@@ -7,6 +7,8 @@ import { ActionForm } from "@/components/form";
 import { LocalTime } from "@/components/local-time";
 import { PhotoForm } from "./photo-form";
 import { CardActions } from "./card-actions";
+import { Strike } from "@/components/medal-moments";
+import { leagueWeeks } from "@/lib/league-weeks";
 import { changePassword, updateProfile } from "./actions";
 import { ButtonLink, CardScene, Empty, Field, Input, Medal, SectionTitle, Textarea } from "@/components/ui";
 
@@ -18,13 +20,14 @@ export default async function ProfilePage() {
   const me = await requireMe();
   const db = await createClient();
   const admin = createAdminClient(); // photo_path isn't granted to members; the photo bucket is private
-  const [{ data: groups }, { data: badges }, { data: own }, { data: pts }, { data: snap }, { data: record }] = await Promise.all([
+  const [{ data: groups }, { data: badges }, { data: own }, { data: pts }, { data: snap }, { data: record }, weeks] = await Promise.all([
     db.from("group_members").select("groups(id, name)").eq("user_id", me.id),
     db.from("user_badges").select("badge, awarded_at").eq("user_id", me.id).order("awarded_at"),
     admin.from("profiles").select("photo_path, created_at").eq("id", me.id).single(),
     db.from("member_points").select("total_points, week_points").eq("user_id", me.id).maybeSingle(),
     db.from("market_snapshots").select("net_worth").eq("user_id", me.id).order("day", { ascending: false }).limit(1).maybeSingle(),
     db.from("submissions").select("id, final_score, submitted_at, challenges(id, title, max_points)").eq("user_id", me.id).eq("status", "scored").order("submitted_at", { ascending: false }).limit(6),
+    leagueWeeks(me.id),
   ]);
   // your number is your place in the join order
   const { count: before } = await admin.from("profiles").select("id", { count: "exact", head: true }).lt("created_at", own?.created_at ?? new Date().toISOString());
@@ -68,7 +71,7 @@ export default async function ProfilePage() {
           <section aria-label="Season" className="ledger-total grid grid-cols-3 border-t border-line">
             {[
               ["Season points", fmtNum(Number(pts?.total_points ?? 0))],
-              ["This week", fmtNum(Number(pts?.week_points ?? 0))],
+              ["Best week", weeks.best ? fmtNum(weeks.best) : "–"],
               ["Replay net worth", worth],
             ].map(([k, v], i) => (
               <div key={k} className={i ? "border-l border-line px-3 py-4.5 md:px-6" : "py-4.5 pr-3 md:pr-6"}>
@@ -78,12 +81,16 @@ export default async function ProfilePage() {
             ))}
           </section>
 
+          <Weeks weeks={weeks.last} rank={weeks.rank} before={weeks.rankLastWeek} />
+
           <section aria-labelledby="mint-h">
             <SectionTitle id="mint-h" action={<Link href="/league#badges" className="label hover:text-bone">How they’re struck</Link>}>The mint</SectionTitle>
             <ul className="mt-6 grid grid-cols-2 gap-y-8 sm:grid-cols-4">
               {(Object.keys(BADGE_LABEL) as (keyof typeof BADGE_LABEL)[]).map((b) => (
                 <li key={b} className="flex justify-center sm:justify-start">
-                  <Medal badge={b.replace("_", "-")} name={BADGE_LABEL[b]} earned={earned.has(b)} hint={earned.has(b) ? "Struck" : "Not struck yet"} />
+                  {earned.has(b)
+                    ? <Strike id={`${me.id}:${b}`}><Medal badge={b.replace("_", "-")} name={BADGE_LABEL[b]} earned hint="Struck" /></Strike>
+                    : <Medal badge={b.replace("_", "-")} name={BADGE_LABEL[b]} hint="Not struck yet" />}
                 </li>
               ))}
             </ul>
@@ -142,5 +149,33 @@ export default async function ProfilePage() {
         </section>
       </div>
     </div>
+  );
+}
+
+const WEEK = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+
+/** The last eight weeks of Skill League points as bars, this week last, with the season rank move. */
+function Weeks({ weeks, rank, before }: { weeks: { week: number; pts: number }[]; rank: number | null; before: number | null }) {
+  const top = Math.max(1, ...weeks.map((w) => w.pts));
+  const move = rank && before ? before - rank : 0;
+  return (
+    <section aria-labelledby="weeks-h">
+      <SectionTitle id="weeks-h" action={rank ? <span className="label">{move > 0 ? `Up ${move} since last week` : move < 0 ? `Down ${-move} since last week` : before ? "Holding your place" : "New on the board"}</span> : undefined}>
+        Your weeks
+      </SectionTitle>
+      <ol className="grid grid-cols-8 items-end gap-1.5 sm:gap-3" aria-label="Points per week, oldest first">
+        {weeks.map((w, i) => {
+          const last = i === weeks.length - 1;
+          return (
+            <li key={w.week} className="flex flex-col items-center gap-1.5">
+              <span className="num text-xs text-muted">{w.pts ? fmtNum(w.pts) : ""}</span>
+              <span aria-hidden className={last ? "w-full bg-orange" : w.pts ? "w-full bg-ember" : "w-full bg-line"} style={{ height: `${Math.max(2, (w.pts / top) * 96)}px` }} />
+              <span className="label text-[0.625rem] whitespace-nowrap">{last ? "Now" : WEEK.format(w.week)}</span>
+              <span className="sr-only">{last ? "This week" : `Week of ${WEEK.format(w.week)}`}: {w.pts} points</span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }

@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { requireMe } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { ButtonLink, Empty, Flap, PaddyStage, SectionTitle, Tape, cx } from "@/components/ui";
-import { fmtDate, CHALLENGE_LABEL } from "@/lib/format";
+import { MedalNews } from "@/components/medal-moments";
+import { leagueWeeks } from "@/lib/league-weeks";
+import { BADGE_LABEL, fmtDate, CHALLENGE_LABEL } from "@/lib/format";
 import { LocalTime } from "@/components/local-time";
 import { getNow } from "@/lib/market/data";
 import { simTime } from "@/lib/market/clock";
@@ -25,7 +27,7 @@ export default async function Desk() {
   if (own && !own.guide_seen_at) redirect("/guide"); // first sign-in: show the Member guide once
   const now = new Date().toISOString();
 
-  const [calls, points, leader, tasks, event, announcements, docs, market, snap, tape] = await Promise.all([
+  const [calls, points, leader, tasks, event, announcements, docs, market, snap, tape, weeks, medals] = await Promise.all([
     db.from("challenges").select("id, title, type, closes_at, max_points").lte("opens_at", now).gt("closes_at", now).order("closes_at"),
     db.from("member_points").select("total_points, week_points").eq("user_id", me.id).maybeSingle(),
     db.from("member_points").select("user_id, display_name, week_points").gt("week_points", 0).order("week_points", { ascending: false }).limit(1).maybeSingle(),
@@ -36,7 +38,11 @@ export default async function Desk() {
     getNow(),
     db.from("market_snapshots").select("day, net_worth").eq("user_id", me.id).order("day", { ascending: false }).limit(1).maybeSingle(),
     tapeItems(),
+    leagueWeeks(me.id, 2),
+    db.from("user_badges").select("badge").eq("user_id", me.id).gt("awarded_at", new Date(Date.parse(now) - 14 * 86_400_000).toISOString()),
   ]);
+  const move = weeks.rank && weeks.rankLastWeek ? weeks.rankLastWeek - weeks.rank : 0;
+  const fresh = (medals.data ?? []).map((b) => ({ id: `${me.id}:${b.badge}`, badge: b.badge.replace("_", "-"), name: BADGE_LABEL[b.badge as keyof typeof BADGE_LABEL] ?? b.badge }));
 
   const open = calls.data ?? [];
   const c = open[0];
@@ -52,6 +58,8 @@ export default async function Desk() {
   return (
     <div className="flex flex-col gap-12">
       {tape.length > 0 && <div className="-mx-5 -mt-7 md:-mx-10 md:-mt-10 lg:-mx-16"><Tape items={tape} /></div>}
+
+      <MedalNews medals={fresh} />
 
       <header>
         <p className="label mb-2">{ist(now, { weekday: "long", day: "numeric", month: "long" })}</p>
@@ -96,6 +104,7 @@ export default async function Desk() {
               {lead && lead.user_id !== me.id ? <>{lead.display_name} leads with {Number(lead.week_points)}. {week ? "One call can close the gap." : "One call puts you on the board."}</>
                 : lead ? "You lead the board this week." : "Nobody has scored this week. Be first."}
             </p>
+            {move !== 0 && <p className={cx("mt-1 hidden text-sm lg:block", move > 0 ? "text-bone" : "text-muted")}>{move > 0 ? `You climbed ${move} place${move === 1 ? "" : "s"} in the season since last week.` : `You slipped ${-move} place${move === -1 ? "" : "s"} in the season since last week.`}</p>}
           </div>
           <Link href="/market" className="border-l border-line py-4 pl-4 lg:hidden">
             <p className="label">Replay net worth</p>
