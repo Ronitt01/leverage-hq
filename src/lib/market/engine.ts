@@ -1,13 +1,14 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DAY_MINUTES, SQUARE_OFF_MINUTE, clockMs, marketNow, slotOf, type Clock, type MarketNow } from "./clock";
-import { avgVolume, getClock, getConfig, getInstruments, loadDay, type Instrument, type Rules } from "./data";
+import { all, avgVolume, getClock, getConfig, getInstruments, loadDay, type Instrument, type Rules } from "./data";
 import { misFill, opening, slip, trailed, triggered } from "./orders";
 import { indexAt, priceAt, type DayData } from "./prices";
 import { equityCharges, foCharges, squareOffFee, type ChargeConfig, type Product, type Side } from "./charges";
 import { INDEX, INDEX_CODE, contractLabel, ivFromCloses, lotDay, lotSize, marginPerUnit, parseKey, priceOf as foPriceOf, tradable, validStrike, type Contract } from "./fo";
 import { inr, price as fmtPrice, qty as fmtQty } from "./format";
 import { GAMES_OPEN } from "./games-pure";
+import { navOf, NAV_START } from "./club";
 
 // "Settle on read": nothing runs on a timer. Whenever a member's account is touched, everything that
 // should have happened since the last visit (limit fills, 15:20 square-off, loan interest, demergers,
@@ -66,6 +67,10 @@ class Book {
   foMargin = 0;
   foNow = 0;
   foLoss = 0;
+  /** Units held in managed funds, their unit price at a day's close, and what they're worth at the last close. */
+  stakes: { fund_id: number; units: number }[] = [];
+  nav: ((fund: number, day: number) => number) | null = null;
+  fundNow = 0;
   private refs = 0;
   readonly start: string;
   private readonly foStart: string;
@@ -155,21 +160,48 @@ async function loadBook(userId: string, ctx: Ctx) {
     ({ data: acc } = await db().from("market_accounts").select("*").eq("user_id", userId).single());
     await db().from("market_ledger").insert({ user_id: userId, day: ctx.now.completed, kind: "start", amount: ctx.rules.starting_cash, note: "Starting cash" });
   }
-  const [pos, open, apps, fo] = await Promise.all([
+  const [pos, open, apps, fo, stakes] = await Promise.all([
     db().from("market_positions").select("instrument_id, product, qty, avg_price").eq("user_id", userId),
     db().from("market_orders").select("*").eq("user_id", userId).eq("status", "open").order("id"),
     db().from("market_ipo_applications").select("instrument_id, lots, amount, applied_day, status, allotted_lots").eq("user_id", userId).in("status", ["applied", "allotted"]),
     db().from("market_fo_positions").select("contract, qty, lot, avg_price, mark").eq("user_id", userId),
+    db().from("market_fund_stakes").select("fund_id, units").eq("user_id", userId),
   ]);
   const a = acc!;
-  return new Book(
+  const book = new Book(
     { user_id: a.user_id, cash: Number(a.cash), fund: Number(a.fund), loan: Number(a.loan), opened_day: a.opened_day, settled_day: a.settled_day, version: a.version, resets: a.resets, reset_day: a.reset_day, liquidated_day: a.liquidated_day },
     (pos.data ?? []).map((p) => ({ ...p, avg_price: Number(p.avg_price) })),
     (open.data ?? []).map((o) => ({ ...o, minute: Number(o.minute), limit_price: o.limit_price, filled_minute: o.filled_minute == null ? null : Number(o.filled_minute), charges: o.charges == null ? null : Number(o.charges) })),
     (apps.data ?? []).map((a) => ({ ...a, amount: Number(a.amount) }) as Application),
     (fo.data ?? []).map((p) => ({ ...p, avg_price: Number(p.avg_price), mark: Number(p.mark) })),
   );
+  book.stakes = (stakes.data ?? []).map((s) => ({ fund_id: s.fund_id, units: Number(s.units) }));
+  if (book.stakes.length) book.nav = await fundNavs(book.stakes.map((s) => s.fund_id));
+  return book;
 }
+
+/** Unit price of each fund at any day's close: the manager's latest snapshot by then, against launch.
+ *  shortcut: a manager not caught up yet prices at their last snapshot; the board catches everyone up, so it evens out. */
+export async function fundNavs(ids: number[]) {
+  const { data: funds, error } = await db().from("market_funds").select("id, manager_id, base_day, base_worth").in("id", ids);
+  if (error) throw error;
+  const list = (funds ?? []).map((f) => ({ ...f, base_worth: Number(f.base_worth) }));
+  const managers = list.map((f) => f.manager_id);
+  const [snaps, fees] = list.length ? await Promise.all([
+    all<{ user_id: string; day: number; net_worth: number }>((a, b) => db().from("market_snapshots").select("user_id, day, net_worth").in("user_id", managers)
+      .gte("day", Math.min(...list.map((f) => f.base_day))).order("user_id").order("day").range(a, b)),
+    all<{ fund_id: number; day: number; amount: number }>((a, b) => db().from("market_fund_flows").select("fund_id, day, amount").in("fund_id", ids).eq("kind", "fee").order("id").range(a, b)),
+  ]) : [[], []];
+  return (fund: number, day: number) => {
+    const f = list.find((x) => x.id === fund);
+    if (!f) return 0;
+    const s = snaps.filter((x) => x.user_id === f.manager_id && x.day >= f.base_day && x.day <= day).at(-1);
+    if (!s) return NAV_START;
+    const paid = fees.filter((x) => x.fund_id === fund && x.day <= s.day).reduce((t, x) => t + Number(x.amount), 0);
+    return navOf(f.base_worth, Number(s.net_worth), paid);
+  };
+}
+const stakeValue = (book: Book, day: number) => Math.round(book.stakes.reduce((t, s) => t + s.units * book.nav!(s.fund_id, day), 0));
 
 async function commit(book: Book) {
   const strip = (o: Order) => ({ ...o, minute: Math.round(o.minute * 1000) / 1000, filled_minute: o.filled_minute == null ? null : Math.round(o.filled_minute * 1000) / 1000 });
@@ -203,6 +235,7 @@ export async function mutate<T>(userId: string, fn?: (book: Book, ctx: Ctx) => P
     const book = await loadBook(userId, ctx);
     const held = delivery(book);
     await advance(book, ctx);
+    book.fundNow = stakeValue(book, ctx.now.completed);
     await payBoardFees(book, ctx);
     const result = fn ? await fn(book, ctx) : (undefined as T);
     if (!book.dirty) return { book, ctx, result };
@@ -584,7 +617,7 @@ async function advance(book: Book, ctx: Ctx) {
     }
     if (pr) settleFo(book, ctx, pr, d);
     const close = (id: number) => prices.get(`${id}:${d}`)?.c;
-    let nw = netWorth(book, close, opens, pr ? foValueAtClose(book, pr, d) : 0);
+    let nw = netWorth(book, close, opens, (pr ? foValueAtClose(book, pr, d) : 0) + stakeValue(book, d));
     const trading = [...book.positions.values()].filter((p) => p.product !== "HOLD");
     if (nw <= 0 && (trading.length > 0 || book.fo.size > 0 || acc.loan > 0) && acc.liquidated_day == null) {
       for (const p of trading) {
@@ -600,7 +633,7 @@ async function advance(book: Book, ctx: Ctx) {
         book.ledger.push({ day: d, kind: "repay", amount: -pay, loan_change: -pay, note: "Loan repaid from liquidation" });
       }
       acc.liquidated_day = d;
-      nw = netWorth(book, close, opens, pr ? foValueAtClose(book, pr, d) : 0);
+      nw = netWorth(book, close, opens, (pr ? foValueAtClose(book, pr, d) : 0) + stakeValue(book, d));
     }
     book.snaps.push({ day: d, net_worth: nw });
     acc.settled_day = d;
@@ -813,6 +846,11 @@ export async function repay(userId: string, amount: number) {
 }
 
 export async function resetAccount(userId: string) {
+  // a fund follows its manager's net worth, so a reset would move every investor's money
+  const { data: fund } = await db().from("market_funds").select("id, market_fund_stakes(user_id)").eq("manager_id", userId).maybeSingle();
+  if (fund?.market_fund_stakes.length) throw new Error("This member runs a fund with investors in it, so their portfolio can't be reset.");
+  if (fund) await db().from("market_funds").delete().eq("id", fund.id);
+  await db().from("market_fund_stakes").delete().eq("user_id", userId); // a reset wipes fund holdings with everything else
   await mutate(userId, (book, ctx) => {
     for (const o of book.open) if (o.status === "open") cancel(book, o, "cancelled");
     for (const a of book.apps.values()) book.setApp({ ...a, status: "cancelled" });
@@ -836,7 +874,7 @@ export async function portfolio(userId: string) {
   const live = await livePrices(ctx.now);
   const pending = [...book.positions.values()].filter((p) => !live?.of(p.instrument_id)).map((p) => p.instrument_id);
   const opens = await listingOpens(pending, ctx);
-  const nw = netWorth(book, (id) => live?.of(id), opens, book.foNow);
+  const nw = netWorth(book, (id) => live?.of(id), opens, book.foNow + book.fundNow);
   return { book, ctx, live, opens, netWorth: nw, available: available(book, ctx) };
 }
 
@@ -875,7 +913,7 @@ export async function leaderboard() {
     now: ctx.now,
     startingCash: ctx.rules.starting_cash,
     rows: books.map((b) => {
-      const nw = netWorth(b, (id) => live?.of(id), opens, b.foNow);
+      const nw = netWorth(b, (id) => live?.of(id), opens, b.foNow + b.fundNow);
       return { user_id: b.acc.user_id, netWorth: nw, week: nw - base(b, wDay), month: nw - base(b, mDay), weekBase: base(b, wDay), monthBase: base(b, mDay), resets: b.acc.resets, liquidated: b.acc.liquidated_day != null };
     }),
   };

@@ -12,6 +12,9 @@ import { LivePrice } from "../live";
 import { OrderTicket } from "../ticket";
 import { CancelOrder, ShareTrade } from "../order-buttons";
 import { DayStats } from "./day-stats";
+import { CrowdBar } from "../club-ui";
+import { crowdNow } from "@/lib/market/floor";
+import { MIN_CROWD } from "@/lib/market/club";
 
 export async function generateMetadata({ params }: PageProps<"/market/[code]">) {
   return { title: `${(await params).code.toUpperCase()} · Market` };
@@ -32,6 +35,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
   const openOrders = book.open.filter((o) => o.status === "open" && o.instrument_id === inst.id);
   const last = live?.of(inst.id) ?? null;
   const notListed = inst.first_day > ctx.now.day;
+  const crowd = notListed ? undefined : (await crowdNow(ctx.now)).get(inst.id);
 
   return (
     <div className="flex flex-col gap-10">
@@ -102,7 +106,23 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
                 })}
               </dl>
             )}
+            {(pos.CNC || (pos.MIS && ctx.now.status === "open")) && (
+              <p className="mt-3 text-sm text-muted">In this trade? <Link href="/market/theses" className="underline underline-offset-4 hover:text-bone">Post your thesis</Link> and let the replay score it.</p>
+            )}
           </section>
+          {!notListed && (
+            <section aria-labelledby="crowd-h">
+              <SectionTitle id="crowd-h" action={<Link href="/market/floor" className="label hover:text-bone">The floor</Link>}>The club</SectionTitle>
+              {crowd && crowd.members >= MIN_CROWD ? (
+                <>
+                  <p className="mb-3 text-sm text-muted"><span className="num text-bone">{crowd.members}</span> members hold {inst.code}{ctx.now.status === "open" ? " right now" : " into the next open"}.</p>
+                  <CrowdBar c={crowd} />
+                </>
+              ) : (
+                <p className="text-sm text-muted">Fewer than {MIN_CROWD} members hold {inst.code}, so the crowd stays hidden.</p>
+              )}
+            </section>
+          )}
         </div>
       </div>
     </div>

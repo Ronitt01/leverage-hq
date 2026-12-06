@@ -3,6 +3,8 @@ import { requireMe } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { Avatar, Empty, Tag, cx } from "@/components/ui";
 import { leaderboard } from "@/lib/market/engine";
+import { recordWeekWinners } from "@/lib/market/funds";
+import { after } from "next/server";
 import { inr, pct, signed } from "@/lib/market/format";
 
 export const metadata = { title: "The board · Market" };
@@ -26,6 +28,7 @@ export default async function Leaderboard({ searchParams }: PageProps<"/market/l
     admin.from("profiles").select("id, display_name, status"),
     admin.from("groups").select("id, name, group_members(user_id)").order("name"),
   ]);
+  after(() => recordWeekWinners().catch((e) => console.error("week winners", e))); // every account is caught up by now
   const name = new Map((people.data ?? []).filter((x) => x.status === "active").map((x) => [x.id, x.display_name]));
   const rows = board.rows.filter((r) => name.has(r.user_id)).map((r) => {
     const gain = period === "week" ? r.week : period === "month" ? r.month : r.netWorth - board.startingCash;

@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Community" };
 
 type Channel = { id: string; name: string; kind: "general" | "announcements" | "resources" | "group"; group_id: string | null; archived: boolean };
 type Msg = {
-  id: string; body: string; created_at: string; author_id: string; parent_id: string | null; pinned: boolean;
+  id: string; body: string; created_at: string; author_id: string | null; parent_id: string | null; pinned: boolean;
   attachment_name: string | null; attachment_path: string | null;
   profiles: { display_name: string; username: string } | null;
 };
@@ -218,7 +218,7 @@ function Body({ text }: { text: string }) {
 }
 
 function MessageItem({ m, me, admin, channelId, reactions, replies, canReply }: { m: Msg; me: Me; admin: boolean; channelId: string; reactions: Reaction[]; replies?: number; canReply: boolean }) {
-  const name = m.profiles?.display_name ?? "Former member";
+  const name = m.profiles?.display_name ?? (m.author_id ? "Former member" : "Floor desk");
   const mine = reactions.filter((r) => r.message_id === m.id);
   const small = "font-display text-[0.6875rem] font-semibold uppercase tracking-[0.08em]";
   return (

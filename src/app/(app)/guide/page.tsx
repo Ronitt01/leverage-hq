@@ -156,6 +156,10 @@ export default async function Guide() {
             ["F&O", "Futures and options on Leverage 100 and the bigger stocks, traded in lots on the F&O tab. Futures settle gains and losses into your cash at every close. Options are priced live, with their Greeks shown in the chain. Leverage 100 gets weekly options. You can sell futures and options short, which blocks margin. Whatever is still open at expiry settles at that day’s close."],
             ["Borrow", "Take a loan if you want more firepower, but interest is charged every trading day and compounds. If losses wipe out your net worth, everything is closed, futures and options included, and the cash repays your loan."],
             ["Compete", "Weekly and monthly leaderboards rank growth in net worth after loans. Groups are ranked too, by their members’ average, and anyone who hasn’t traded counts as 0%. Your trades stay private unless you press “Share this trade”, which posts it in #trades."],
+            ["The floor", "See where the club is crowded in each stock, long against short, and read the floor report posted in #trades after every day. Only totals across at least 3 members are ever shown."],
+            ["Theses", "Once you’re in a trade, post your thesis: stop, target, timeframe and why. The replay scores it, and your record of calls sits apart from your profit. Others can co-sign the ones they back."],
+            ["Funds", "Finish #1 on the weekly board two weeks in a row and you can apply for a fund manager’s licence. A fund follows its manager’s own portfolio; members buy units, can take money out from the next week, and pay the manager a cut of any profit."],
+            ["Bot league", "Trading rules that run themselves on the replay’s daily prices, ranked against each other. Only members with a bot builder’s licence can put bots on the board."],
           ].map(([t, d]) => (
             <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
               <span className="label text-orange">{t}</span>
