@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { CandlestickSeries, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type ISeriesApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp } from "lightweight-charts";
 import { cx } from "@/components/ui";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/market/indicators";
-import { TrendLines, type Anchor, type Line } from "./trendlines";
+import { Drawings, TOOLS, parseDrawings, type Anchor, type Drawing, type Tool } from "./drawings";
 
 type Bar = { t: number; o?: number; h?: number; l?: number; c: number; v?: number };
 const RANGES = [["1d", "1D"], ["1m", "1M"], ["6m", "6M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]] as const;
@@ -20,7 +20,7 @@ const INDICATORS = [
 ] as const;
 type Ind = (typeof INDICATORS)[number]["id"];
 const SAVED = "leverage.chart.indicators";
-// trendlines are saved per stock, apart for the 1D chart (5-minute bars) and the daily ranges, since their times differ
+// drawings are saved per stock, apart for the 1D chart (5-minute bars) and the daily ranges, since their times differ
 const LINES = "leverage.chart.lines";
 
 // the picked indicators live in localStorage, so they follow the member from stock to stock (and across tabs)
@@ -44,6 +44,13 @@ const rupees = (p: number) => (p / 100).toLocaleString("en-IN", { minimumFractio
 // prices are paise; set per series (not chart-wide) so RSI keeps its own 0–100 scale
 const RUPEES = { type: "custom" as const, minMove: 1, formatter: rupees };
 const compact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
+const ICON: Record<Tool, string> = {
+  trend: "M2 13 14 3", ray: "M2 13 8 8M8 8l6-5", hline: "M1 8h14", vline: "M8 1v14", rect: "M2 4h12v8H2z",
+  fib: "M2 3h12M2 6h12M2 9h12M2 13h12", measure: "M3 13V3M3 13h10M6 10l6-6",
+};
+const ToolIcon = ({ t }: { t: Tool }) => (
+  <svg aria-hidden viewBox="0 0 16 16" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={ICON[t]} /></svg>
+);
 const TOOL = "h-8 shrink-0 px-2 font-display text-sm font-semibold uppercase tracking-[0.08em] transition-colors duration-150";
 
 function compute(bars: Bar[], on: Set<Ind>, vwapOk: boolean) {
@@ -79,15 +86,20 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
   const on = useMemo(() => parse(saved), [saved]);
   const linesKey = `${LINES}.${id}.${range === "1d" ? "day" : "daily"}`;
   const rawLines = useSyncExternalStore(subscribe, () => localStorage.getItem(linesKey) ?? "[]", () => "[]");
-  const lines = useMemo<Line[]>(() => { try { return JSON.parse(rawLines); } catch { return []; } }, [rawLines]);
-  const saveLines = (next: Line[]) => {
+  const lines = useMemo(() => parseDrawings(rawLines), [rawLines]);
+  const saveLines = (next: Drawing[]) => {
     if (next.length) localStorage.setItem(linesKey, JSON.stringify(next)); else localStorage.removeItem(linesKey);
     window.dispatchEvent(new Event(SAVED));
   };
-  const [drawing, setDrawing] = useState(false);
-  const [draft, setDraft] = useState<Line | null>(null); // first point fixed, the second follows the pointer
+  const [tool, setTool] = useState<Tool | null>(null); // the drawing tool in use
+  const [drawMenu, setDrawMenu] = useState(false);
+  const [draft, setDraft] = useState<Drawing | null>(null); // the drawing being placed follows the pointer
+  // the chart's click handler reads the draft from a ref, so a quick second click never sees a stale one
+  const draftRef = useRef<Drawing | null>(null);
+  const place = (d: Drawing | null) => { draftRef.current = d; setDraft(d); };
   const main = useRef<ISeriesApi<SeriesType> | null>(null);
-  const prim = useRef<TrendLines | null>(null);
+  const prim = useRef<Drawings | null>(null);
+  const spec = TOOLS.find((t) => t.id === tool);
   const toggle = (k: Ind) => {
     const next = new Set(on);
     if (!next.delete(k)) next.add(k);
@@ -137,14 +149,14 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
 
   // close the indicator menu on Escape or a click outside it
   useEffect(() => {
-    if (!menu) return;
+    if (!menu && !drawMenu) return;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest("[data-ind-menu]")) setMenu(false);
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest("[data-ind-menu],[data-draw-menu]")) { setMenu(false); setDrawMenu(false); }
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", close);
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
-  }, [menu]);
+  }, [menu, drawMenu]);
 
   const vwapOk = range === "1d" && !!data && !data.line;
   const candles = !!data && !data.line && kind === "candles";
@@ -177,7 +189,7 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
       plot(bars.map((b) => b.c), "orange", 0, { lineWidth: 2, lastValueVisible: true, priceLineVisible: true, crosshairMarkerVisible: true });
     }
     main.current = made[0];
-    prim.current ??= new TrendLines(v("gold"), v("muted"));
+    prim.current ??= new Drawings({ line: v("gold"), draft: v("muted"), up: v("bone"), down: v("red"), text: v("bone"), bg: v("night"), font: getComputedStyle(box.current!).fontFamily }, rupees);
     made[0].attachPrimitive(prim.current);
     if (!data.line) {
       const vol = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
@@ -222,36 +234,50 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
     return () => { main.current = null; if (chart.current) made.forEach((s) => chart.current!.removeSeries(s)); };
   }, [data, calc, candles]);
 
-  // keep the drawn lines on the chart, including after the series is rebuilt
+  // keep the drawings on the chart, including after the series is rebuilt
   useEffect(() => { prim.current?.set(lines, draft); }, [lines, draft, data, calc, candles]);
 
-  // drawing: first click fixes one end, the line follows the pointer, the second click sets it
+  // drawing: one-click tools place on the click; the rest fix one end, follow the pointer, and set on the second click
   useEffect(() => {
     const c = chart.current;
-    if (!c || !drawing) return;
+    if (!c || !tool) return;
+    const one = TOOLS.find((t) => t.id === tool)!.clicks === 1;
     const at = (p: MouseEventParams<Time>): Anchor | null => {
       if (typeof p.time !== "number" || !p.point || (p.paneIndex ?? 0) !== 0 || !main.current) return null;
       const price = main.current.coordinateToPrice(p.point.y);
       return price == null ? null : { t: p.time, p: Math.round(price) };
     };
-    const click = (p: MouseEventParams<Time>) => {
-      const a = at(p);
-      if (!a) return;
-      if (!draft) { setDraft([a, a]); return; }
-      if (a.t === draft[0].t && a.p === draft[0].p) return; // a line needs two different points
-      const next = [...lines, [draft[0], a] as Line];
-      localStorage.setItem(linesKey, JSON.stringify(next));
+    const set = (d: Drawing | null) => { draftRef.current = d; setDraft(d); };
+    let over = false; // one gesture can arrive as both a click and a double click: finish once
+    const done = (d: Drawing) => {
+      over = true;
+      localStorage.setItem(linesKey, JSON.stringify([...lines, d]));
       window.dispatchEvent(new Event(SAVED));
-      setDraft(null);
-      setDrawing(false);
+      set(null);
+      setTool(null);
     };
-    const move = (p: MouseEventParams<Time>) => { const a = draft && at(p); if (a) setDraft([draft[0], a]); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setDraft(null); setDrawing(false); } };
+    const click = (p: MouseEventParams<Time>) => {
+      const a = at(p), draft = draftRef.current;
+      if (!a || over) return;
+      if (one) return done({ kind: tool, a, b: a });
+      if (!draft) return set({ kind: tool, a, b: a });
+      if (a.t === draft.a.t && a.p === draft.a.p) return; // needs two different points
+      done({ ...draft, b: a });
+    };
+    const move = (p: MouseEventParams<Time>) => {
+      const a = at(p), draft = draftRef.current;
+      if (!a || over) return;
+      if (one) set({ kind: tool, a, b: a });
+      else if (draft) set({ ...draft, b: a });
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { set(null); setTool(null); } };
+    // two quick taps in different places reach the chart as a double click, so take those as clicks too
     c.subscribeClick(click);
+    c.subscribeDblClick(click);
     c.subscribeCrosshairMove(move);
     document.addEventListener("keydown", esc);
-    return () => { c.unsubscribeClick(click); c.unsubscribeCrosshairMove(move); document.removeEventListener("keydown", esc); };
-  }, [drawing, draft, lines, linesKey]);
+    return () => { c.unsubscribeClick(click); c.unsubscribeDblClick(click); c.unsubscribeCrosshairMove(move); document.removeEventListener("keydown", esc); };
+  }, [tool, lines, linesKey]);
 
   // readout follows the crosshair, else the latest bar
   const bars = data?.bars ?? [];
@@ -323,15 +349,33 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
           )}
         </div>
         <span aria-hidden className="h-5 w-px bg-line" />
-        <button type="button" aria-pressed={drawing} onClick={() => { setDraft(null); setDrawing(!drawing); }} disabled={state !== "ready"} title="Draw a trendline"
-          className={cx(TOOL, "flex items-center gap-1.5 disabled:opacity-40", drawing ? "text-orange" : "text-muted hover:text-bone")}>
-          <svg aria-hidden viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 13 14 3" /><circle cx="2.5" cy="12.5" r="1.5" fill="currentColor" /><circle cx="13.5" cy="3.5" r="1.5" fill="currentColor" /></svg>
-          <span className="hidden sm:inline">Trendline</span><span className="sr-only sm:hidden">Draw a trendline</span>
-        </button>
+        <div data-draw-menu className="relative">
+          <button type="button" aria-expanded={drawMenu} aria-haspopup="true" disabled={state !== "ready"} title={tool ? "Stop drawing" : "Drawing tools"}
+            onClick={() => { if (tool) { setTool(null); place(null); } else setDrawMenu(!drawMenu); }}
+            className={cx(TOOL, "flex items-center gap-1.5 disabled:opacity-40", tool ? "text-orange" : drawMenu ? "text-bone" : "text-muted hover:text-bone")}>
+            <ToolIcon t={tool ?? "trend"} />
+            <span className={tool ? "" : "hidden sm:inline"}>{spec?.label ?? "Draw"}</span>
+            {!tool && <span className="sr-only sm:hidden">Drawing tools</span>}
+          </button>
+          {drawMenu && (
+            <div role="menu" aria-label="Drawing tools" className="absolute right-0 top-full z-20 mt-1 w-72 border border-line bg-night py-1 shadow-[0_8px_24px_rgb(0_0_0/0.5)] sm:left-0 sm:right-auto">
+              {TOOLS.map((t) => (
+                <button key={t.id} type="button" role="menuitem" onClick={() => { setTool(t.id); place(null); setDrawMenu(false); }}
+                  className="flex w-full items-center gap-3 px-3 py-2 text-left text-muted hover:bg-raise hover:text-bone">
+                  <ToolIcon t={t.id} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm text-bone">{t.label}</span>
+                    <span className="block text-xs text-muted">{t.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         {lines.length > 0 && (
           <>
-            <button type="button" onClick={() => saveLines(lines.slice(0, -1))} title="Remove the last line" className={cx(TOOL, "hidden text-muted hover:text-bone sm:block")}>Undo</button>
-            <button type="button" onClick={() => saveLines([])} title="Remove all lines on this chart" className={cx(TOOL, "text-muted hover:text-bone")}>
+            <button type="button" onClick={() => saveLines(lines.slice(0, -1))} title="Remove the last drawing" className={cx(TOOL, "text-muted hover:text-bone")}>Undo</button>
+            <button type="button" onClick={() => saveLines([])} title="Remove all drawings on this chart" className={cx(TOOL, "text-muted hover:text-bone")}>
               Clear<span className="num ml-1 text-orange">{lines.length}</span>
             </button>
           </>
@@ -366,9 +410,9 @@ export function PriceChart({ id, title }: { id: number; title: string }) {
             ))}
           </div>
         )}
-        {drawing && (
+        {spec && (
           <p role="status" className="pointer-events-none absolute bottom-10 left-1/2 z-10 -translate-x-1/2 border border-line bg-night px-3 py-1.5 text-xs whitespace-nowrap text-bone">
-            {draft ? "Click where the line ends" : "Click where the line starts"} · Esc cancels
+            {spec.clicks === 1 ? `Click to place the ${spec.label.toLowerCase()}` : draft ? "Click where it ends" : "Click where it starts"} · Esc cancels
           </p>
         )}
         {state !== "ready" && (
