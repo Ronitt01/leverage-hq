@@ -7,7 +7,7 @@ import { simTime } from "@/lib/market/clock";
 import { getInstruments } from "@/lib/market/data";
 import { portfolio } from "@/lib/market/engine";
 import { INDEX, INDEX_CODE, contractLabel, parseKey } from "@/lib/market/fo";
-import { inr, price, qty as fmtQty } from "@/lib/market/format";
+import { inr, orderText, price, qty as fmtQty } from "@/lib/market/format";
 import { borrowAction, repayAction } from "../actions";
 import { CancelOrder, ShareTrade } from "../order-buttons";
 import { Positions, RefreshWhileOpen } from "./holdings";
@@ -122,7 +122,7 @@ export default async function Portfolio() {
           <ul className="divide-y divide-line border-y border-line">
             {open.map((o) => (
               <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span>{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} <span className="label ml-2">placed {simTime(o.minute)}</span></span>
+                <span>{orderText(o)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} <span className="label ml-2">placed {simTime(o.minute)}</span></span>
                 <CancelOrder id={o.id!} />
               </li>
             ))}
@@ -145,7 +145,7 @@ export default async function Portfolio() {
                       <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} <strong className="font-display">{i?.code}</strong> at ₹{price(o.fill_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} · charges {inr(Number(o.charges ?? 0))}
                         {o.reason === "square_off" && <> <Tag>Auto square-off</Tag></>}{o.reason === "liquidation" && <> <Tag tone="red">Liquidation</Tag></>}</>
                     ) : (
-                      <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} {i?.code} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired at the close" : "cancelled"}</span>
+                      <span className="text-muted">{orderText(o)} {i?.code} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired at the close" : "cancelled"}</span>
                     )}
                   </span>
                   {o.status === "filled" && !o.reason && <ShareTrade id={o.id} shared={!!o.shared_message_id} />}

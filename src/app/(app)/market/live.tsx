@@ -57,7 +57,7 @@ export function MarketBar() {
   useEffect(() => { tabsRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const now = live?.now;
   const idx = live?.index;
-  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "The board" }, { href: "/market/takeovers", label: "Takeovers", soon: true }, { href: "/market/deals", label: "Deal room", soon: true }, { href: "/market/tycoon", label: "Tycoon", soon: true }];
+  const tabs = [{ href: "/market", label: "Stocks" }, { href: "/market/ipo", label: "IPOs" }, { href: "/market/fo", label: "F&O" }, { href: "/market/portfolio", label: "Portfolio" }, { href: "/market/leaderboard", label: "The board" }, { href: "/market/tips", label: "Insider tips" }, { href: "/market/takeovers", label: "Takeovers", soon: true }, { href: "/market/deals", label: "Deal room", soon: true }, { href: "/market/tycoon", label: "Tycoon", soon: true }];
   return (
     <div className="mb-10 border-b border-line">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 pb-4">
@@ -96,7 +96,7 @@ export function MarketBar() {
       {failed && <p role="status" className="pb-3 text-sm text-red">Live prices paused: can’t reach the server. Retrying…</p>}
       <nav ref={tabsRef} aria-label="Market sections" className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         {tabs.map((t) => {
-          const on = t.href === "/market" ? path === "/market" || /^\/market\/(?!(portfolio|leaderboard|ipo|fo|takeovers|deals|tycoon)(\/|$))/.test(path) : path === t.href || path.startsWith(`${t.href}/`);
+          const on = t.href === "/market" ? path === "/market" || /^\/market\/(?!(portfolio|leaderboard|tips|ipo|fo|takeovers|deals|tycoon)(\/|$))/.test(path) : path === t.href || path.startsWith(`${t.href}/`);
           return (
             <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}
               className={cx("-mb-px shrink-0 border-b-2 px-2 py-2.5 font-display text-[13px] font-semibold uppercase tracking-[0.04em] sm:px-3 sm:text-sm sm:tracking-[0.08em]", on ? "border-orange text-bone" : "border-transparent text-muted hover:text-bone")}>

@@ -6,7 +6,7 @@ import { Empty, SectionTitle, Tag } from "@/components/ui";
 import { simTime } from "@/lib/market/clock";
 import { getInstruments } from "@/lib/market/data";
 import { fundAvailable, portfolio } from "@/lib/market/engine";
-import { inr, price, qty as fmtQty, signed } from "@/lib/market/format";
+import { inr, orderText, price, qty as fmtQty, signed } from "@/lib/market/format";
 import { PriceChart } from "../chart";
 import { LivePrice } from "../live";
 import { OrderTicket } from "../ticket";
@@ -57,7 +57,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
               <ul className="divide-y divide-line border-y border-line">
                 {openOrders.map((o) => (
                   <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}</span></span>
+                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{orderText(o)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}</span></span>
                     <CancelOrder id={o.id!} />
                   </li>
                 ))}
@@ -67,7 +67,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
                       <span className="label mr-2">Day {o.day}{o.filled_minute != null && ` · ${simTime(Number(o.filled_minute))}`}</span>
                       {o.status === "filled"
                         ? <>{o.side === "buy" ? "Bought" : "Sold"} {fmtQty(o.qty)} at ₹{price(o.fill_price!)} · {inr(o.fill_price! * o.qty)}{o.reason === "square_off" && " · auto square-off"}</>
-                        : <span className="text-muted">{o.side === "buy" ? "Buy" : "Sell"} {fmtQty(o.qty)} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired" : "cancelled"}</span>}
+                        : <span className="text-muted">{orderText(o)} at ₹{price(o.limit_price ?? 0)} · {o.reason === "expired" ? "expired" : "cancelled"}</span>}
                     </span>
                     {o.status === "filled" && !o.reason && <ShareTrade id={o.id} shared={!!o.shared_message_id} />}
                   </li>

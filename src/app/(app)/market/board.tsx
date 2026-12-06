@@ -1,9 +1,30 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { Empty, Input, Select, cx } from "@/components/ui";
 import { pct, price, qty as fmtQty } from "@/lib/market/format";
 import { useLive } from "./live";
+import { TradeButton } from "./home";
+
+// shortcut: the watchlist lives in this browser; move it to the database if members want it on every device
+const KEY = "watchlist";
+const readList = () => { try { return localStorage.getItem(KEY) ?? "[]"; } catch { return "[]"; } };
+const subscribe = (cb: () => void) => { window.addEventListener("storage", cb); window.addEventListener(KEY, cb); return () => { window.removeEventListener("storage", cb); window.removeEventListener(KEY, cb); }; };
+function toggleStar(id: number) {
+  const list = new Set<number>(JSON.parse(readList()));
+  if (!list.delete(id)) list.add(id);
+  try { localStorage.setItem(KEY, JSON.stringify([...list])); } catch {}
+  window.dispatchEvent(new Event(KEY));
+}
+
+function Star({ id, code, on }: { id: number; code: string; on: boolean }) {
+  return (
+    <button type="button" onClick={(e) => { e.preventDefault(); toggleStar(id); }} aria-pressed={on} aria-label={`${on ? "Remove" : "Add"} ${code} ${on ? "from" : "to"} your watchlist`}
+      className={cx("grid min-h-11 min-w-9 shrink-0 place-items-center transition-colors duration-150", on ? "text-gold" : "text-grey hover:text-muted")}>
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden><path d="M10 1.8l2.5 5.3 5.7.7-4.2 4 1.1 5.7L10 14.7l-5.1 2.8 1.1-5.7-4.2-4 5.7-.7z" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
+    </button>
+  );
+}
 
 type Inst = { id: number; code: string; name: string; sector: string; first_day: number };
 const SORTS = { name: "A to Z", up: "Top gainers", down: "Top losers", value: "Most traded" } as const;
@@ -14,17 +35,19 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
   const [sector, setSector] = useState("");
   const [sort, setSort] = useState<keyof typeof SORTS>("name");
   const day = live?.now.day ?? 0;
+  const raw = useSyncExternalStore(subscribe, readList, () => "[]");
+  const stars = useMemo(() => new Set<number>(JSON.parse(raw)), [raw]);
 
   const trading = useMemo(() => instruments.filter((i) => live?.q[i.id]), [instruments, live]);
   const sectors = useMemo(() => [...new Set(trading.map((i) => i.sector))].sort(), [trading]);
   const rows = useMemo(() => {
     const s = query.trim().toLowerCase();
-    const list = trading.filter((i) => (!sector || i.sector === sector) && (!s || i.code.toLowerCase().includes(s) || i.name.toLowerCase().includes(s)));
+    const list = trading.filter((i) => (!sector || (sector === "*" ? stars.has(i.id) : i.sector === sector)) && (!s || i.code.toLowerCase().includes(s) || i.name.toLowerCase().includes(s)));
     const ch = (id: number) => { const q = live!.q[id]; return q[0] / q[1] - 1; };
     const val = (id: number) => { const q = live!.q[id]; return q[0] * q[4]; };
     return list.sort((a, b) =>
       sort === "up" ? ch(b.id) - ch(a.id) : sort === "down" ? ch(a.id) - ch(b.id) : sort === "value" ? val(b.id) - val(a.id) : a.code.localeCompare(b.code));
-  }, [trading, query, sector, sort, live]);
+  }, [trading, query, sector, sort, live, stars]);
 
   if (!trading.length) return <Empty title="No prices yet">Stocks appear here once the market has opened for the first time.</Empty>;
 
@@ -37,6 +60,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
         <label className="sr-only" htmlFor="sector">Sector</label>
         <Select name="sector" value={sector} onChange={(e) => setSector(e.target.value)}>
           <option value="">All sectors</option>
+          <option value="*">Your watchlist ({stars.size})</option>
           {sectors.map((s) => <option key={s}>{s}</option>)}
         </Select>
         <label className="sr-only" htmlFor="sort">Sort</label>
@@ -46,7 +70,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
       </div>
 
       {rows.length === 0 ? (
-        <Empty title="No stocks match">Try another name, or pick All sectors.</Empty>
+        sector === "*" && !query ? <Empty title="Your watchlist is empty">Tap the star next to any stock to keep it here.</Empty> : <Empty title="No stocks match">Try another name, or pick All sectors.</Empty>
       ) : (
         <>
           {/* phones: two-line rows */}
@@ -54,8 +78,9 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
             {rows.map((i) => {
               const q = live!.q[i.id], ch = q[0] / q[1] - 1;
               return (
-                <li key={i.id}>
-                  <Link href={`/market/${i.code}`} className="flex items-center justify-between gap-4 py-3">
+                <li key={i.id} className="flex items-center gap-1">
+                  <Star id={i.id} code={i.code} on={stars.has(i.id)} />
+                  <Link href={`/market/${i.code}`} className="flex min-w-0 flex-1 items-center justify-between gap-4 py-3">
                     <span className="min-w-0">
                       <span className="flex items-center gap-2 font-display font-semibold">{i.code}{held.includes(i.id) && <Held />}{i.first_day === day && <New />}</span>
                       <span className="block truncate text-sm text-muted">{i.name}</span>
@@ -65,6 +90,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
                       <span className={cx("text-sm", ch >= 0 ? "text-bone" : "text-red")}>{pct(ch)}</span>
                     </span>
                   </Link>
+                  <TradeButton id={i.id} code={i.code} className="ml-2" />
                 </li>
               );
             })}
@@ -72,13 +98,14 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
           {/* desktop: full table */}
           <table className="data-table hidden md:table">
             <thead>
-              <tr><th>Stock</th><th>Sector</th><th className="r">Price</th><th className="r">Change</th><th className="r">Day range</th><th className="r">Volume</th></tr>
+              <tr><th className="w-10"><span className="sr-only">Watchlist</span></th><th>Stock</th><th>Sector</th><th className="r">Price</th><th className="r">Change</th><th className="r">Day range</th><th className="r">Volume</th><th><span className="sr-only">Trade</span></th></tr>
             </thead>
             <tbody>
               {rows.map((i) => {
                 const q = live!.q[i.id], ch = q[0] / q[1] - 1;
                 return (
                   <tr key={i.id} className="hover:bg-raise">
+                    <td className="!pr-0"><Star id={i.id} code={i.code} on={stars.has(i.id)} /></td>
                     <td>
                       <Link href={`/market/${i.code}`} className="group block">
                         <span className="flex items-center gap-2 font-display font-semibold group-hover:text-orange">{i.code}{held.includes(i.id) && <Held />}{i.first_day === day && <New />}</span>
@@ -90,6 +117,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
                     <td className={cx("r num", ch >= 0 ? "text-bone" : "text-red")}><span aria-hidden>{ch >= 0 ? "▲ " : "▼ "}</span>{pct(ch)}</td>
                     <td className="r num text-sm text-muted">{price(q[3])} – {price(q[2])}</td>
                     <td className="r num text-sm text-muted">{fmtQty(q[4])}</td>
+                    <td className="r"><TradeButton id={i.id} code={i.code} /></td>
                   </tr>
                 );
               })}

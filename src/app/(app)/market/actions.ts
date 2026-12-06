@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireMe } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { run, str, type ActionState } from "@/lib/server";
-import { borrow, cancelOrder, exitFo, placeFoOrder, placeOrder, repay } from "@/lib/market/engine";
+import { borrow, cancelOrder, exitFo, placeFoOrder, placeOrder, repay, type OrderType } from "@/lib/market/engine";
 import { getInstruments } from "@/lib/market/data";
 import { applyIpo, cancelIpo } from "@/lib/market/ipo";
 import { price as fmtPrice, qty as fmtQty } from "@/lib/market/format";
@@ -15,18 +15,25 @@ export async function placeOrderAction(_: ActionState, fd: FormData): Promise<Ac
   return run(async () => {
     const me = await requireMe();
     const side = str(fd, "side"), product = str(fd, "product"), type = str(fd, "type");
-    if (!["buy", "sell"].includes(side) || !["CNC", "MIS", "HOLD"].includes(product) || !["market", "limit"].includes(type)) throw new Error("Choose buy or sell, delivery or intraday, market or limit.");
+    if (!["buy", "sell"].includes(side) || !["CNC", "MIS", "HOLD"].includes(product) || !["market", "limit", "stop", "target"].includes(type)) throw new Error("Choose buy or sell, delivery or intraday, and an order type.");
     if (product === "HOLD" && !GAMES_OPEN) throw new Error("Takeovers are coming soon. Choose delivery or intraday.");
-    const msg = await placeOrder(me.id, {
+    const base = {
       instrument_id: Number(str(fd, "instrument_id")),
       side: side as "buy" | "sell",
       product: product as "CNC" | "MIS" | "HOLD",
-      type: type as "market" | "limit",
       qty: Number(str(fd, "qty")),
-      limit_price: type === "limit" ? rupeesToPaise(str(fd, "limit_price")) : null,
-    });
+    };
+    const msgs = [await placeOrder(me.id, { ...base, type: type as OrderType, limit_price: type === "market" ? null : rupeesToPaise(str(fd, "limit_price")) })];
+    // a market buy can carry a stop-loss and a target: placed right after the shares are bought
+    if (side === "buy" && type === "market") {
+      for (const [k, t] of [["stop_price", "stop"], ["target_price", "target"]] as const) {
+        if (!str(fd, k)) continue;
+        try { msgs.push(await placeOrder(me.id, { ...base, side: "sell", type: t, limit_price: rupeesToPaise(str(fd, k)) })); }
+        catch (e) { msgs.push(`${t === "stop" ? "Stop-loss" : "Target"} not set: ${(e as Error).message}`); }
+      }
+    }
     revalidatePath("/market", "layout");
-    return msg;
+    return msgs.join(" ");
   });
 }
 

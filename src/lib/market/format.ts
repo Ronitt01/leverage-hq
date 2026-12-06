@@ -9,3 +9,6 @@ export const pct = (x: number, digits = 2) => `${x > 0 ? "+" : x < 0 ? "−" : "
 export const signed = (paise: number) => `${paise > 0 ? "+" : ""}${inr(paise)}`;
 export const indexLevel = (x100: number) => inrFmt.format(x100 / 100);
 export const qty = (n: number) => inr0.format(n);
+/** "Buy 10", or "Stop-loss on 10" / "Target on 10" for the protective sells. */
+export const orderText = (o: { side: string; type: string; qty: number }) =>
+  `${o.type === "stop" ? "Stop-loss on" : o.type === "target" ? "Target on" : o.side === "buy" ? "Buy" : "Sell"} ${qty(o.qty)}`;

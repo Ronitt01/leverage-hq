@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
-import { getInstruments, getNow } from "@/lib/market/data";
+import { all, getInstruments, getNow } from "@/lib/market/data";
 import { mathsQuestions, rng, type Game, type MathsQ } from "./pure";
 
 // Daily puzzles are built once on the first visit of the IST date and stored, so everyone gets the same one all day.
@@ -21,17 +21,6 @@ const YEAR = 252; // trading days
 const BORROW = 500; // a young replay's Chart Call draws from its last this-many days
 
 const db = () => createAdminClient();
-
-/** Every row of a query, 1000 at a time. */
-async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
-  const out: T[] = [];
-  for (let off = 0; ; off += 1000) {
-    const { data, error } = await page(off, off + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if ((data?.length ?? 0) < 1000) return out;
-  }
-}
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 

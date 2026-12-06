@@ -17,8 +17,12 @@ type Account = {
   resets: number; reset_day: number | null; liquidated_day: number | null;
 };
 export type Position = { instrument_id: number; product: Product; qty: number; avg_price: number };
+/** stop: sell at market once the price falls to limit_price. target: sell once it rises to limit_price.
+ *  Both protect a position, so they stay open across days until they trigger, are cancelled, or the shares are gone. */
+export type OrderType = "market" | "limit" | "stop" | "target";
+const protective = (o: Order) => o.type === "stop" || o.type === "target";
 export type Order = {
-  id?: number; ref?: string; instrument_id: number; side: Side; product: Product; type: "market" | "limit"; qty: number;
+  id?: number; ref?: string; instrument_id: number; side: Side; product: Product; type: OrderType; qty: number;
   limit_price: number | null; status: "open" | "filled" | "cancelled"; day: number; minute: number;
   fill_price: number | null; filled_minute: number | null; charges: number | null; reason: string | null;
 };
@@ -359,6 +363,10 @@ function fill(book: Book, ctx: Ctx, o: Order, px: number, minute: number, reason
   else book.acc.cash += Math.round(cash);
   Object.assign(o, { status: "filled", fill_price: px, filled_minute: minute, charges: ch, reason: reason ?? o.reason });
   book.touch(o);
+  if (o.side === "sell") {
+    const left = book.pos(o.instrument_id, o.product)?.qty ?? 0;
+    for (const x of book.open) if (x.status === "open" && protective(x) && x.instrument_id === o.instrument_id && x.product === o.product && x.qty > left) cancel(book, x, "position closed");
+  }
   const verb = o.side === "buy" ? "Bought" : "Sold";
   const why = reason === "square_off" ? " (auto square-off)" : reason === "liquidation" ? " (liquidation)" : "";
   book.ledger.push({
@@ -373,7 +381,7 @@ const systemOrder = (book: Book, p: Position, day: number, minute: number, reaso
 
 /** Fill open limit orders of `day` whose price was touched before `upTo`, in the order they happened. */
 async function processOrders(book: Book, ctx: Ctx, day: number, upTo: number) {
-  const mine = book.open.filter((o) => o.status === "open" && o.day === day);
+  const mine = book.open.filter((o) => o.status === "open" && (o.day === day || (protective(o) && o.day < day)));
   if (!mine.length) return;
   const d = await loadDay(day);
   const hits: { o: Order; m: number; px: number }[] = [];
@@ -381,17 +389,20 @@ async function processOrders(book: Book, ctx: Ctx, day: number, upTo: number) {
     const L = o.limit_price!;
     const stop = Math.min(upTo, o.product === "MIS" ? SQUARE_OFF_MINUTE : DAY_MINUTES);
     // scan the path in 0.1-minute steps; at a bar boundary the price can jump, and then fills at the jump price
-    for (let k = Math.floor(o.minute * 10) + 1, prev = o.minute; k / 10 <= stop + 1e-9; k++) {
+    // a protective order carried over from an earlier day is checked from the open, so a gap fills at the open price
+    const from = o.day === day ? o.minute : -0.1;
+    for (let k = Math.floor(from * 10) + 1, prev = from; k / 10 <= stop + 1e-9; k++) {
       const m = k / 10, px = priceAt(d, o.instrument_id - 1, m);
       if (px == null) break;
-      if (o.side === "buy" ? px <= L : px >= L) {
-        hits.push({ o, m, px: Math.floor(m / 5) !== Math.floor(prev / 5) ? px : L });
+      if (o.type === "stop" ? px <= L : o.side === "buy" ? px <= L : px >= L) {
+        // a stop sells at the market once triggered; a limit or target fills at its price, or better on a jump
+        hits.push({ o, m, px: o.type === "stop" || Math.floor(m / 5) !== Math.floor(prev / 5) ? px : L });
         break;
       }
       prev = m;
     }
   }
-  for (const h of hits.sort((a, b) => a.m - b.m)) fill(book, ctx, h.o, h.px, h.m);
+  for (const h of hits.sort((a, b) => a.m - b.m)) if (h.o.status === "open") fill(book, ctx, h.o, h.px, h.m); // an earlier fill may have closed it
 }
 
 async function squareOff(book: Book, ctx: Ctx, day: number, minute: number) {
@@ -489,7 +500,7 @@ async function advance(book: Book, ctx: Ctx) {
   const target = now.completed;
   const liveDay = now.status === "open" ? now.day : null;
   const firstNew = Math.min(acc.settled_day, acc.opened_day) + 1;
-  if (target < firstNew && liveDay == null) return;
+  if (target < firstNew && liveDay == null) return markFo(book, ctx); // nothing to catch up, but open F&O still needs a value
 
   // everything that could be held while catching up: current positions plus demerger children
   const ids = new Set([...book.positions.values()].map((p) => p.instrument_id));
@@ -515,7 +526,7 @@ async function advance(book: Book, ctx: Ctx) {
     const end = cuts.get(d) ?? DAY_MINUTES;
     await processOrders(book, ctx, d, end);
     await squareOff(book, ctx, d, Math.min(SQUARE_OFF_MINUTE, end));
-    for (const o of book.open) if (o.status === "open" && o.day <= d) cancel(book, o, "expired");
+    for (const o of book.open) if (o.status === "open" && o.day <= d && !protective(o)) cancel(book, o, "expired");
     allotAtClose(book, ctx, d);
     if (acc.loan > 0) {
       const interest = Math.round((acc.loan * ctx.rules.loan_rate_pct) / 100);
@@ -590,7 +601,7 @@ export function closedMessage(now: MarketNow) {
   return `The market is closed. Day ${now.day + 1} opens at ${at} IST.`;
 }
 
-export type OrderInput = { instrument_id: number; side: Side; product: Product; type: "market" | "limit"; qty: number; limit_price: number | null };
+export type OrderInput = { instrument_id: number; side: Side; product: Product; type: OrderType; qty: number; limit_price: number | null };
 
 export async function placeOrder(userId: string, input: OrderInput) {
   const { result } = await mutate(userId, async (book, ctx) => {
@@ -604,6 +615,19 @@ export async function placeOrder(userId: string, input: OrderInput) {
     if (!Number.isInteger(qty) || qty < 1 || qty > 1_000_000) throw new Error("Quantity must be a whole number of shares.");
     if (product === "MIS" && side === "buy" && now.minute >= SQUARE_OFF_MINUTE) throw new Error("Intraday buying stops at 15:20.");
     let L: number | null = null;
+    if (type === "stop" || type === "target") {
+      L = input.limit_price;
+      if (side !== "sell" || product === "HOLD") throw new Error("Stop-loss and target sell shares you already hold.");
+      if (!L || !Number.isInteger(L) || L <= 0) throw new Error(`Enter a ${type === "stop" ? "stop-loss" : "target"} price.`);
+      if (type === "stop" ? L >= px : L <= px) throw new Error(type === "stop" ? "A stop-loss must be below the current price." : "A target must be above the current price.");
+      if (Math.abs(L / px - 1) > 0.3) throw new Error("Keep it within 30% of the current price.");
+      const held = book.pos(inst.id, product)?.qty ?? 0;
+      if (qty > held) throw new Error(held ? `You hold ${fmtQty(held)} ${inst.code} ${product === "MIS" ? "intraday" : "in delivery"}.` : `You don't hold any ${inst.code} ${product === "MIS" ? "intraday" : "in delivery"} to protect.`);
+      book.open.push(book.newOrder({ instrument_id: inst.id, side, product, type, qty, limit_price: L, status: "open", day: now.day, minute: now.minute, fill_price: null, filled_minute: null, charges: null, reason: null }));
+      return type === "stop"
+        ? `Stop-loss set: sell ${fmtQty(qty)} ${inst.code} if it falls to ₹${fmtPrice(L)}. It stays until it triggers or you cancel it.`
+        : `Target set: sell ${fmtQty(qty)} ${inst.code} when it reaches ₹${fmtPrice(L)}. It stays until it triggers or you cancel it.`;
+    }
     if (type === "limit") {
       L = input.limit_price;
       if (!L || !Number.isInteger(L) || L <= 0) throw new Error("Enter a limit price.");
@@ -618,7 +642,7 @@ export async function placeOrder(userId: string, input: OrderInput) {
       if (need > avail) throw new Error(`Not enough money${product === "HOLD" ? " in your takeover fund" : ""}. This order needs ${inr(need)} and you have ${inr(Math.max(0, avail))} available.`);
     } else {
       const held = book.pos(inst.id, product)?.qty ?? 0;
-      const selling = book.open.filter((o) => o.status === "open" && o.side === "sell" && o.instrument_id === inst.id && o.product === product).reduce((s, o) => s + o.qty, 0);
+      const selling = book.open.filter((o) => o.status === "open" && o.side === "sell" && !protective(o) && o.instrument_id === inst.id && o.product === product).reduce((s, o) => s + o.qty, 0);
       const can = held - selling;
       if (qty > can) {
         throw new Error(can > 0
