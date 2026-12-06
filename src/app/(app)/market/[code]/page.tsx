@@ -57,7 +57,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
               <ul className="divide-y divide-line border-y border-line">
                 {openOrders.map((o) => (
                   <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{orderText(o)} at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}</span></span>
+                    <span><Tag tone="orange">Open</Tag> <span className="ml-2">{orderText(o)} at ₹{price(o.limit_price!)}{o.trail ? " · trailing" : ""} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}{(o.stop_price || o.target_price) && <span className="text-muted"> · then {[o.stop_price && `stop ₹${price(o.stop_price)}`, o.target_price && `target ₹${price(o.target_price)}`].filter(Boolean).join(", ")}</span>}</span></span>
                     <CancelOrder id={o.id!} />
                   </li>
                 ))}
@@ -78,7 +78,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
         </div>
         <div className="flex flex-col gap-6">
           {!notListed && (
-            <OrderTicket id={inst.id} code={inst.code} available={available} fund={fundAvailable(book, ctx)} held={{ CNC: pos.CNC?.qty ?? 0, MIS: pos.MIS?.qty ?? 0, HOLD: pos.HOLD?.qty ?? 0 }} charges={ctx.charges} leverage={ctx.rules.mis_leverage} />
+            <OrderTicket id={inst.id} code={inst.code} available={available} fund={fundAvailable(book, ctx)} held={{ CNC: pos.CNC?.qty ?? 0, MIS: pos.MIS?.qty ?? 0, HOLD: pos.HOLD?.qty ?? 0 }} charges={ctx.charges} leverage={ctx.rules.mis_leverage} adv={ctx.adv[inst.id]} />
           )}
           <section aria-labelledby="pos-h">
             <SectionTitle id="pos-h">Your position</SectionTitle>
@@ -94,7 +94,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
                   return (
                     <div key={p} className="grid grid-cols-2 gap-1 py-3 text-sm">
                       <dt className="label col-span-2">{p === "CNC" ? "Delivery" : p === "MIS" ? "Intraday" : "Takeover stake"}</dt>
-                      <dt className="text-muted">Shares</dt><dd className="num text-right">{fmtQty(x.qty)}</dd>
+                      <dt className="text-muted">{x.qty < 0 ? "Short" : "Shares"}</dt><dd className="num text-right">{fmtQty(Math.abs(x.qty))}</dd>
                       <dt className="text-muted">Average price</dt><dd className="num text-right">₹{price(x.avg_price)}</dd>
                       <dt className="text-muted">Profit / loss</dt><dd className={`num text-right ${pl >= 0 ? "text-bone" : "text-red"}`}>{signed(Math.round(pl))}</dd>
                     </div>

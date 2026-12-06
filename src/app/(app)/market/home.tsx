@@ -1,34 +1,48 @@
 "use client";
 import Link from "next/link";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Empty, SectionTitle, cx } from "@/components/ui";
-import type { ChargeConfig, Product } from "@/lib/market/charges";
+import type { ChargeConfig, Product, Side } from "@/lib/market/charges";
 import { pct, price, qty as fmtQty, signed } from "@/lib/market/format";
 import { useLive, type Quote } from "./live";
-import { OrderTicket } from "./ticket";
+import { OrderTicket, typing } from "./ticket";
 
 type Inst = { id: number; code: string; name: string; sector: string; first_day: number };
 export type Holding = { id: number; product: Product; qty: number; avg: number; stop: number | null; target: number | null };
-type Desk = { available: number; fund: number; charges: ChargeConfig; leverage: number };
+type Desk = { available: number; fund: number; charges: ChargeConfig; leverage: number; adv: Record<number, number> };
 
 const change = (q: Quote) => q[0] / q[1] - 1;
 const PRODUCT: Record<Product, string> = { CNC: "Delivery", MIS: "Intraday", HOLD: "Takeover" };
 
 /* ---------- trade from anywhere on the page: one slide-in ticket ---------- */
 
-const TradeCtx = createContext<(id: number) => void>(() => {});
+const TradeCtx = createContext<(id: number, side?: Side) => void>(() => {});
 export const useTrade = () => useContext(TradeCtx);
 
 export function TradeDesk({ instruments, holdings, desk, children }: { instruments: Inst[]; holdings: Holding[]; desk: Desk; children: ReactNode }) {
-  const [id, setId] = useState<number | null>(null);
+  const [pick, setPick] = useState<{ id: number; side: Side } | null>(null);
+  const id = pick?.id ?? null;
   const ref = useRef<HTMLDialogElement>(null);
   const inst = instruments.find((i) => i.id === id);
   useEffect(() => { if (id != null && !ref.current?.open) ref.current?.showModal(); }, [id]);
   const held = (p: Product) => holdings.filter((h) => h.id === id && h.product === p).reduce((s, h) => s + h.qty, 0);
+  const open = useCallback((id: number, side: Side = "buy") => setPick({ id, side }), []);
+  // B or S over a stock row (hovered, or focused from the keyboard) opens its ticket on that side
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (ref.current?.open || typing(e) || (e.key !== "b" && e.key !== "s")) return;
+      const row = (document.activeElement?.closest("[data-trade-id]") ?? document.querySelector("[data-trade-id]:hover")) as HTMLElement | null;
+      if (!row) return;
+      e.preventDefault();
+      open(Number(row.dataset.tradeId), e.key === "b" ? "buy" : "sell");
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [open]);
   return (
-    <TradeCtx.Provider value={setId}>
+    <TradeCtx.Provider value={open}>
       {children}
-      <dialog ref={ref} onClose={() => setId(null)} aria-labelledby={inst ? `ticket-h-${inst.id}` : undefined}
+      <dialog ref={ref} onClose={() => setPick(null)} aria-labelledby={inst ? `ticket-h-${inst.id}` : undefined}
         onClick={(e) => { if (e.target === e.currentTarget) ref.current?.close(); }}
         className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-md overflow-y-auto border-l border-line bg-night p-0 text-bone backdrop:bg-black/60 open:translate-x-0 starting:open:translate-x-full transition-transform duration-200 ease-out motion-reduce:transition-none">
         {inst && (
@@ -40,7 +54,7 @@ export function TradeDesk({ instruments, holdings, desk, children }: { instrumen
               </div>
               <button type="button" onClick={() => ref.current?.close()} className="min-h-11 min-w-11 border border-line text-sm text-muted hover:text-bone" aria-label="Close the trade panel">Close</button>
             </div>
-            <OrderTicket key={inst.id} id={inst.id} code={inst.code} available={desk.available} fund={desk.fund}
+            <OrderTicket key={`${inst.id}:${pick!.side}`} id={inst.id} code={inst.code} available={desk.available} fund={desk.fund} initialSide={pick!.side} adv={desk.adv[inst.id]}
               held={{ CNC: held("CNC"), MIS: held("MIS"), HOLD: held("HOLD") }} charges={desk.charges} leverage={desk.leverage} />
           </div>
         )}
@@ -104,16 +118,16 @@ export function Holdings({ instruments, holdings, fo }: { instruments: Inst[]; h
       ) : (
         <ul className="divide-y divide-line border-y border-line">
           {rows.map((r) => (
-            <li key={`${r.id}:${r.product}`} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_9rem_auto]">
+            <li key={`${r.id}:${r.product}`} data-trade-id={r.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_9rem_auto]">
               <span className="min-w-0">
                 <Link href={`/market/${code(r.id)}`} className="font-display font-semibold hover:text-orange">{code(r.id)}</Link>
-                <span className="ml-2 text-sm text-muted">{fmtQty(r.qty)} @ ₹{price(r.avg)} · {PRODUCT[r.product]}</span>
+                <span className="ml-2 text-sm text-muted">{r.qty < 0 ? `Short ${fmtQty(-r.qty)}` : fmtQty(r.qty)} @ ₹{price(r.avg)} · {PRODUCT[r.product]}</span>
                 {(r.stop || r.target) && (
                   <span className="label block text-[0.6875rem]">{[r.stop && `Stop ₹${price(r.stop)}`, r.target && `Target ₹${price(r.target)}`].filter(Boolean).join(" · ")}</span>
                 )}
               </span>
               <span className="num text-right text-sm text-muted max-sm:hidden">₹{price(r.last)}</span>
-              <span className={cx("num text-right", r.pl >= 0 ? "text-bone" : "text-red")}>{signed(r.pl)} <span className="text-sm">{pct(r.last / r.avg - 1)}</span></span>
+              <span className={cx("num text-right", r.pl >= 0 ? "text-bone" : "text-red")}>{signed(r.pl)} <span className="text-sm">{pct((r.last / r.avg - 1) * Math.sign(r.qty))}</span></span>
               <TradeButton id={r.id} code={code(r.id)} className="max-sm:col-span-2 max-sm:justify-self-start" />
             </li>
           ))}

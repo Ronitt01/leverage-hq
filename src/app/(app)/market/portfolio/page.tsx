@@ -11,6 +11,7 @@ import { inr, orderText, price, qty as fmtQty } from "@/lib/market/format";
 import { borrowAction, repayAction } from "../actions";
 import { CancelOrder, ShareTrade } from "../order-buttons";
 import { Positions, RefreshWhileOpen } from "./holdings";
+import { Journal } from "./journal";
 
 export const metadata = { title: "Portfolio · Market" };
 
@@ -122,13 +123,15 @@ export default async function Portfolio() {
           <ul className="divide-y divide-line border-y border-line">
             {open.map((o) => (
               <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span>{orderText(o)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"} <span className="label ml-2">placed {simTime(o.minute)}</span></span>
+                <span>{orderText(o)} <strong className="font-display">{inst.get(o.instrument_id)?.code}</strong> at ₹{price(o.limit_price!)}{o.trail ? ` · trailing ₹${price(o.trail)}` : ""} · {o.product === "MIS" ? "intraday" : o.product === "HOLD" ? "takeover" : "delivery"}{(o.stop_price || o.target_price) && <span className="text-muted"> · then {[o.stop_price && `stop ₹${price(o.stop_price)}`, o.target_price && `target ₹${price(o.target_price)}`].filter(Boolean).join(", ")}</span>} <span className="label ml-2">{o.trail ? "checked" : "placed"} {simTime(o.minute)}</span></span>
                 <CancelOrder id={o.id!} />
               </li>
             ))}
           </ul>
         ) : <Empty title="No open orders">Limit orders wait here until they fill or the day closes.</Empty>}
       </section>
+
+      <Journal userId={me.id} since={book.acc.reset_day ?? 0} code={(id) => inst.get(id)?.code ?? "?"} />
 
       <section aria-labelledby="hist-h">
         <SectionTitle id="hist-h">Order history</SectionTitle>

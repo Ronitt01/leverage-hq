@@ -26,12 +26,12 @@ export default async function Market() {
   const guard = (what: string) => (e: unknown) => { console.error(`market home: ${what} failed`, e); return null; }; // a side panel failing shouldn't take the page down
   const avgVol = await avgVolume(now.completed).catch(guard("volume"));
   const protect = (id: number, product: string, type: string) => book.open.find((o) => o.status === "open" && o.instrument_id === id && o.product === product && o.type === type)?.limit_price ?? null;
-  const holdings: Holding[] = [...book.positions.values()].filter((p) => p.qty > 0).map((p) => ({
+  const holdings: Holding[] = [...book.positions.values()].map((p) => ({
     id: p.instrument_id, product: p.product, qty: p.qty, avg: p.avg_price, stop: protect(p.instrument_id, p.product, "stop"), target: protect(p.instrument_id, p.product, "target"),
   }));
 
   return (
-    <TradeDesk instruments={listed} holdings={holdings} desk={{ available, fund: fundAvailable(book, ctx), charges: ctx.charges, leverage: ctx.rules.mis_leverage }}>
+    <TradeDesk instruments={listed} holdings={holdings} desk={{ available, fund: fundAvailable(book, ctx), charges: ctx.charges, leverage: ctx.rules.mis_leverage, adv: ctx.adv }}>
     <div className="flex flex-col gap-12">
       {now.status === "unstarted" && (
         <Notice tone="info">The replay hasn’t started yet. {isAdmin(me) ? <>Start it from <Link href="/admin/market" className="underline">Admin → Market</Link>.</> : "You’ll see an announcement when it opens."}</Notice>

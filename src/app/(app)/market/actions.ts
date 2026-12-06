@@ -23,17 +23,14 @@ export async function placeOrderAction(_: ActionState, fd: FormData): Promise<Ac
       product: product as "CNC" | "MIS" | "HOLD",
       qty: Number(str(fd, "qty")),
     };
-    const msgs = [await placeOrder(me.id, { ...base, type: type as OrderType, limit_price: type === "market" ? null : rupeesToPaise(str(fd, "limit_price")) })];
-    // a market buy can carry a stop-loss and a target: placed right after the shares are bought
-    if (side === "buy" && type === "market") {
-      for (const [k, t] of [["stop_price", "stop"], ["target_price", "target"]] as const) {
-        if (!str(fd, k)) continue;
-        try { msgs.push(await placeOrder(me.id, { ...base, side: "sell", type: t, limit_price: rupeesToPaise(str(fd, k)) })); }
-        catch (e) { msgs.push(`${t === "stop" ? "Stop-loss" : "Target"} not set: ${(e as Error).message}`); }
-      }
-    }
+    const paise = (k: string) => (str(fd, k) ? rupeesToPaise(str(fd, k)) : null);
+    // an entry can carry a bracket: a stop-loss and a target that go live when it fills
+    const msg = await placeOrder(me.id, {
+      ...base, type: type as OrderType, limit_price: type === "market" ? null : paise("limit_price"),
+      stop_price: paise("stop_price"), target_price: paise("target_price"), trailing: fd.get("trailing") === "on",
+    });
     revalidatePath("/market", "layout");
-    return msgs.join(" ");
+    return msg;
   });
 }
 

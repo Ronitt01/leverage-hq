@@ -1,7 +1,8 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DAY_MINUTES, SQUARE_OFF_MINUTE, clockMs, marketNow, slotOf, type Clock, type MarketNow } from "./clock";
-import { getClock, getConfig, getInstruments, loadDay, type Instrument, type Rules } from "./data";
+import { avgVolume, getClock, getConfig, getInstruments, loadDay, type Instrument, type Rules } from "./data";
+import { misFill, opening, slip, trailed, triggered } from "./orders";
 import { indexAt, priceAt, type DayData } from "./prices";
 import { equityCharges, foCharges, squareOffFee, type ChargeConfig, type Product, type Side } from "./charges";
 import { INDEX, INDEX_CODE, contractLabel, ivFromCloses, lotDay, lotSize, marginPerUnit, parseKey, priceOf as foPriceOf, tradable, validStrike, type Contract } from "./fo";
@@ -16,15 +17,19 @@ type Account = {
   user_id: string; cash: number; fund: number; loan: number; opened_day: number; settled_day: number; version: number;
   resets: number; reset_day: number | null; liquidated_day: number | null;
 };
+/** qty is negative for an intraday short. Delivery and takeover positions are always long. */
 export type Position = { instrument_id: number; product: Product; qty: number; avg_price: number };
-/** stop: sell at market once the price falls to limit_price. target: sell once it rises to limit_price.
- *  Both protect a position, so they stay open across days until they trigger, are cancelled, or the shares are gone. */
+/** stop: exit at market once the price moves against the position to limit_price (a sell for a long, a buy for a short).
+ *  target: exit once it moves in favour to limit_price. Both protect a position, so they stay open across days until
+ *  they trigger, are cancelled, or the position is gone. A stop with `trail` follows the price that far behind it. */
 export type OrderType = "market" | "limit" | "stop" | "target";
 const protective = (o: Order) => o.type === "stop" || o.type === "target";
 export type Order = {
   id?: number; ref?: string; instrument_id: number; side: Side; product: Product; type: OrderType; qty: number;
   limit_price: number | null; status: "open" | "filled" | "cancelled"; day: number; minute: number;
   fill_price: number | null; filled_minute: number | null; charges: number | null; reason: string | null;
+  /** trailing distance (stops); bracket legs placed when an entry fills; profit realised by the fill */
+  trail?: number | null; stop_price?: number | null; target_price?: number | null; pnl?: number | null;
 };
 type Ledger = { day: number; kind: string; amount: number; loan_change?: number; note: string; order_id?: number; order_ref?: string };
 type Action = { day: number; parent_id: number; child_id: number; ratio: number };
@@ -43,6 +48,8 @@ export type FoTrade = { contract: string; side: Side; qty: number; lot: number; 
 export type Ctx = {
   clock: Clock; now: MarketNow; rules: Rules; charges: ChargeConfig;
   inst: Map<number, Instrument>; actions: Action[]; ipos: Map<number, Ipo>;
+  /** average shares traded a day, by instrument: how much a market order moves the price */
+  adv: Record<number, number>;
 };
 
 class Book {
@@ -82,7 +89,7 @@ class Book {
   }
   pos(id: number, product: Product) { return this.positions.get(`${id}:${product}`); }
   setPos(p: Position) {
-    if (p.qty > 0) this.positions.set(`${p.instrument_id}:${p.product}`, p);
+    if (p.qty !== 0) this.positions.set(`${p.instrument_id}:${p.product}`, p);
     else this.positions.delete(`${p.instrument_id}:${p.product}`);
   }
   newOrder(o: Omit<Order, "ref">) {
@@ -112,7 +119,9 @@ async function context(): Promise<Ctx> {
     if (error) throw error;
     i.allotted = true;
   }
-  return { clock, now, rules: cfg.rules, charges: cfg.charges, inst: new Map(list.map((i) => [i.id, i])), actions, ipos };
+  // without volume figures orders simply fill without impact
+  const adv = await avgVolume(now.completed).catch(() => ({}));
+  return { clock, now, rules: cfg.rules, charges: cfg.charges, inst: new Map(list.map((i) => [i.id, i])), actions, ipos, adv };
 }
 
 export async function getIpos() {
@@ -349,25 +358,51 @@ function fill(book: Book, ctx: Ctx, o: Order, px: number, minute: number, reason
   const value = px * o.qty;
   const ch = equityCharges(ctx.charges, o.product, o.side, value).total;
   const p = book.pos(o.instrument_id, o.product) ?? { instrument_id: o.instrument_id, product: o.product, qty: 0, avg_price: 0 };
-  let cash: number;
-  if (o.side === "buy") {
-    cash = o.product === "MIS" ? -ch : -(value + ch);
+  let cash: number, pnl: number | null = null, opened = o.qty;
+  if (o.product === "MIS") {
+    // intraday is margin: only the profit or loss on shares closed (long or short) moves cash
+    const m = misFill({ qty: p.qty, avg: p.avg_price }, o.side, o.qty, px);
+    book.setPos({ ...p, qty: m.qty, avg_price: m.avg });
+    cash = m.pnl - ch;
+    pnl = m.closed ? Math.round(m.pnl) : null;
+    opened = m.opened;
+  } else if (o.side === "buy") {
+    cash = -(value + ch);
     book.setPos({ ...p, qty: p.qty + o.qty, avg_price: (p.avg_price * p.qty + value) / (p.qty + o.qty) });
   } else {
     if (p.qty < o.qty) throw new Error(`Not enough ${code(ctx, o.instrument_id)} to sell.`);
-    cash = o.product === "MIS" ? (px - p.avg_price) * o.qty - ch : value - ch;
+    cash = value - ch;
+    pnl = Math.round((px - p.avg_price) * o.qty);
+    opened = 0;
     book.setPos({ ...p, qty: p.qty - o.qty });
   }
   const hold = o.product === "HOLD"; // takeover shares are paid from and into the fund, never the trading cash
   if (hold) book.acc.fund += Math.round(cash);
   else book.acc.cash += Math.round(cash);
-  Object.assign(o, { status: "filled", fill_price: px, filled_minute: minute, charges: ch, reason: reason ?? o.reason });
+  Object.assign(o, { status: "filled", fill_price: px, filled_minute: minute, charges: ch, reason: reason ?? o.reason, pnl });
   book.touch(o);
-  if (o.side === "sell") {
-    const left = book.pos(o.instrument_id, o.product)?.qty ?? 0;
-    for (const x of book.open) if (x.status === "open" && protective(x) && x.instrument_id === o.instrument_id && x.product === o.product && x.qty > left) cancel(book, x, "position closed");
+  // a stop or target can only exit what is still there (sells guard the long side, buys the short side):
+  // after a partial exit it shrinks to what's left, and it goes once the position is gone
+  const left = book.pos(o.instrument_id, o.product)?.qty ?? 0;
+  for (const x of book.open) {
+    if (x.status !== "open" || !protective(x) || x.instrument_id !== o.instrument_id || x.product !== o.product) continue;
+    const room = Math.max(0, x.side === "sell" ? left : -left);
+    if (x.qty <= room) continue;
+    if (room) { x.qty = room; book.touch(x); }
+    else cancel(book, x, "position closed");
   }
-  const verb = o.side === "buy" ? "Bought" : "Sold";
+  // bracket: the entry's stop-loss and target go live for the shares it just opened
+  if (opened > 0 && (o.stop_price || o.target_price)) {
+    const exit: Side = o.side === "buy" ? "sell" : "buy";
+    for (const [type, L] of [["stop", o.stop_price], ["target", o.target_price]] as const) {
+      if (!L) continue;
+      book.open.push(book.newOrder({
+        instrument_id: o.instrument_id, side: exit, product: o.product, type, qty: opened, limit_price: L, trail: type === "stop" ? o.trail ?? null : null,
+        status: "open", day: o.day, minute, fill_price: null, filled_minute: null, charges: null, reason: null,
+      }));
+    }
+  }
+  const verb = o.side === "buy" ? (p.qty < 0 ? "Bought back" : "Bought") : o.product === "MIS" && p.qty <= 0 ? "Sold short" : "Sold";
   const why = reason === "square_off" ? " (auto square-off)" : reason === "liquidation" ? " (liquidation)" : "";
   book.ledger.push({
     day: o.day, kind: hold ? "takeover" : "trade", amount: Math.round(cash),
@@ -376,33 +411,47 @@ function fill(book: Book, ctx: Ctx, o: Order, px: number, minute: number, reason
   });
 }
 
+/** Closes a whole position at the market: sells a long, buys back a short. */
 const systemOrder = (book: Book, p: Position, day: number, minute: number, reason: string) =>
-  book.newOrder({ instrument_id: p.instrument_id, side: "sell", product: p.product, type: "market", qty: p.qty, limit_price: null, status: "open", day, minute, fill_price: null, filled_minute: null, charges: null, reason });
+  book.newOrder({ instrument_id: p.instrument_id, side: p.qty > 0 ? "sell" : "buy", product: p.product, type: "market", qty: Math.abs(p.qty), limit_price: null, status: "open", day, minute, fill_price: null, filled_minute: null, charges: null, reason });
 
 /** Fill open limit orders of `day` whose price was touched before `upTo`, in the order they happened. */
 async function processOrders(book: Book, ctx: Ctx, day: number, upTo: number) {
-  const mine = book.open.filter((o) => o.status === "open" && (o.day === day || (protective(o) && o.day < day)));
-  if (!mine.length) return;
-  const d = await loadDay(day);
-  const hits: { o: Order; m: number; px: number }[] = [];
-  for (const o of mine) {
-    const L = o.limit_price!;
-    const stop = Math.min(upTo, o.product === "MIS" ? SQUARE_OFF_MINUTE : DAY_MINUTES);
-    // scan the path in 0.1-minute steps; at a bar boundary the price can jump, and then fills at the jump price
-    // a protective order carried over from an earlier day is checked from the open, so a gap fills at the open price
-    const from = o.day === day ? o.minute : -0.1;
-    for (let k = Math.floor(from * 10) + 1, prev = from; k / 10 <= stop + 1e-9; k++) {
-      const m = k / 10, px = priceAt(d, o.instrument_id - 1, m);
-      if (px == null) break;
-      if (o.type === "stop" ? px <= L : o.side === "buy" ? px <= L : px >= L) {
-        // a stop sells at the market once triggered; a limit or target fills at its price, or better on a jump
-        hits.push({ o, m, px: o.type === "stop" || Math.floor(m / 5) !== Math.floor(prev / 5) ? px : L });
-        break;
+  const seen = new Set<Order>();
+  // bracket legs created by a fill here are scanned in a further round, from the minute they were placed
+  for (;;) {
+    const mine = book.open.filter((o) => o.status === "open" && !seen.has(o) && (o.day === day || (protective(o) && o.day < day)));
+    if (!mine.length) return;
+    const d = await loadDay(day);
+    const hits: { o: Order; m: number; px: number }[] = [];
+    for (const o of mine) {
+      seen.add(o);
+      let L = o.limit_price!;
+      const stop = Math.min(upTo, o.product === "MIS" ? SQUARE_OFF_MINUTE : DAY_MINUTES);
+      // scan the path in 0.1-minute steps; at a bar boundary the price can jump, and then fills at the jump price
+      // a protective order carried over from an earlier day is checked from the open, so a gap fills at the open price
+      const from = o.day === day ? o.minute : -0.1;
+      let last = from;
+      for (let k = Math.floor(from * 10) + 1, prev = from; k / 10 <= stop + 1e-9; k++) {
+        const m = k / 10, px = priceAt(d, o.instrument_id - 1, m);
+        if (px == null) break;
+        if (triggered(o.type, o.side, L, px)) {
+          // a stop exits at the market once triggered (and pays for its size); a limit or target fills at its price, or better on a jump
+          hits.push({ o, m, px: o.type === "stop" ? slip(px, o.qty, o.side, ctx.adv[o.instrument_id]) : Math.floor(m / 5) !== Math.floor(prev / 5) ? px : L });
+          break;
+        }
+        if (o.trail) L = trailed(o.side, L, px, o.trail);
+        prev = last = m;
       }
-      prev = m;
+      if (L !== o.limit_price) {
+        // a trailing stop moved: save its new level and how far it has been checked, so a later visit
+        // doesn't hold an earlier dip against the higher stop
+        Object.assign(o, { limit_price: L, day, minute: last });
+        book.touch(o);
+      }
     }
+    for (const h of hits.sort((a, b) => a.m - b.m)) if (h.o.status === "open") fill(book, ctx, h.o, h.px, h.m); // an earlier fill may have closed it
   }
-  for (const h of hits.sort((a, b) => a.m - b.m)) if (h.o.status === "open") fill(book, ctx, h.o, h.px, h.m); // an earlier fill may have closed it
 }
 
 async function squareOff(book: Book, ctx: Ctx, day: number, minute: number) {
@@ -413,7 +462,7 @@ async function squareOff(book: Book, ctx: Ctx, day: number, minute: number) {
   const fee = squareOffFee(ctx.charges);
   for (const p of mis) {
     const o = systemOrder(book, p, day, minute, "square_off");
-    fill(book, ctx, o, priceAt(d, p.instrument_id - 1, minute)!, minute, "square_off");
+    fill(book, ctx, o, slip(priceAt(d, p.instrument_id - 1, minute)!, o.qty, o.side, ctx.adv[p.instrument_id]), minute, "square_off");
     o.charges = (o.charges ?? 0) + fee;
     book.acc.cash -= fee;
     book.ledger.push({ day, kind: "charges", amount: -fee, note: `Auto square-off fee for ${code(ctx, p.instrument_id)}`, order_ref: o.ref });
@@ -572,14 +621,32 @@ async function advance(book: Book, ctx: Ctx) {
 export function available(book: Book, ctx: Ctx) {
   const lev = ctx.rules.mis_leverage;
   let blocked = 0;
-  for (const p of book.positions.values()) if (p.product === "MIS") blocked += (p.qty * p.avg_price) / lev;
+  for (const p of book.positions.values()) if (p.product === "MIS") blocked += (Math.abs(p.qty) * p.avg_price) / lev;
+  const pend = new Map<string, number>();
   for (const o of book.open) {
-    if (o.status !== "open" || o.side !== "buy" || o.product === "HOLD") continue;
+    if (o.status !== "open" || protective(o) || o.product === "HOLD") continue;
     const value = o.limit_price! * o.qty;
-    blocked += (o.product === "CNC" ? value : value / lev) + equityCharges(ctx.charges, o.product, "buy", value).total;
+    if (o.product === "CNC") {
+      if (o.side === "buy") blocked += value + equityCharges(ctx.charges, "CNC", "buy", value).total;
+      continue;
+    }
+    // intraday: margin for whatever would open a long or a short, after the same-side orders before it
+    const n = misOpening(book, o.instrument_id, o.side, o.qty, pend);
+    if (n) blocked += (o.limit_price! * n) / lev + equityCharges(ctx.charges, "MIS", o.side, value).total;
   }
   return Math.floor(book.acc.cash - blocked - book.foMargin + book.foLoss);
 }
+
+/** Shares of an intraday order that open a position rather than close one, counting pending orders on the same side
+ *  as already filled (so stacked orders can't open a short, or a long, without margin). Adds this order to `pend`. */
+function misOpening(book: Book, id: number, side: Side, qty: number, pend = new Map<string, number>()) {
+  const k = `${id}:${side}`, before = pend.get(k) ?? 0;
+  pend.set(k, before + qty);
+  const held = book.pos(id, "MIS")?.qty ?? 0;
+  return opening(side === "sell" ? held - before : held + before, side, qty);
+}
+const pendingMis = (book: Book, id: number, side: Side) => new Map([[`${id}:${side}`,
+  book.open.filter((o) => o.status === "open" && !protective(o) && o.product === "MIS" && o.instrument_id === id && o.side === side).reduce((s, o) => s + o.qty, 0)]]);
 
 /** Takeover fund not tied up in open takeover buy orders. */
 export function fundAvailable(book: Book, ctx: Ctx) {
@@ -601,7 +668,13 @@ export function closedMessage(now: MarketNow) {
   return `The market is closed. Day ${now.day + 1} opens at ${at} IST.`;
 }
 
-export type OrderInput = { instrument_id: number; side: Side; product: Product; type: OrderType; qty: number; limit_price: number | null };
+export type OrderInput = {
+  instrument_id: number; side: Side; product: Product; type: OrderType; qty: number; limit_price: number | null;
+  /** a stop (or an entry's bracket stop) that trails the price at its starting gap */
+  trailing?: boolean;
+  /** bracket: a stop-loss and target that go live when this entry fills */
+  stop_price?: number | null; target_price?: number | null;
+};
 
 export async function placeOrder(userId: string, input: OrderInput) {
   const { result } = await mutate(userId, async (book, ctx) => {
@@ -613,51 +686,92 @@ export async function placeOrder(userId: string, input: OrderInput) {
     if (px == null) throw new Error(`${inst.code} isn't trading yet.`);
     const { side, product, type, qty } = input;
     if (!Number.isInteger(qty) || qty < 1 || qty > 1_000_000) throw new Error("Quantity must be a whole number of shares.");
-    if (product === "MIS" && side === "buy" && now.minute >= SQUARE_OFF_MINUTE) throw new Error("Intraday buying stops at 15:20.");
+    const held = book.pos(inst.id, product)?.qty ?? 0;
+    const where = product === "MIS" ? "intraday" : "in delivery";
+    const okPrice = (L: number | null | undefined, name: string) => {
+      if (!L || !Number.isInteger(L) || L <= 0) throw new Error(`Enter a ${name} price.`);
+      return L;
+    };
     let L: number | null = null;
+
     if (type === "stop" || type === "target") {
-      L = input.limit_price;
-      if (side !== "sell" || product === "HOLD") throw new Error("Stop-loss and target sell shares you already hold.");
-      if (!L || !Number.isInteger(L) || L <= 0) throw new Error(`Enter a ${type === "stop" ? "stop-loss" : "target"} price.`);
-      if (type === "stop" ? L >= px : L <= px) throw new Error(type === "stop" ? "A stop-loss must be below the current price." : "A target must be above the current price.");
+      // a sell guards a long; a buy guards an intraday short
+      if (product === "HOLD") throw new Error("Stop-loss and target aren't available for takeover stakes.");
+      if (side === "buy" && product !== "MIS") throw new Error("A buy stop-loss or target covers an intraday short. Choose Intraday.");
+      L = okPrice(input.limit_price, type === "stop" ? "stop-loss" : "target");
+      const below = side === "sell" ? type === "stop" : type === "target";
+      if (below ? L >= px : L <= px) throw new Error(`A ${type === "stop" ? "stop-loss" : "target"} here must be ${below ? "below" : "above"} the current price.`);
       if (Math.abs(L / px - 1) > 0.3) throw new Error("Keep it within 30% of the current price.");
-      const held = book.pos(inst.id, product)?.qty ?? 0;
-      if (qty > held) throw new Error(held ? `You hold ${fmtQty(held)} ${inst.code} ${product === "MIS" ? "intraday" : "in delivery"}.` : `You don't hold any ${inst.code} ${product === "MIS" ? "intraday" : "in delivery"} to protect.`);
-      book.open.push(book.newOrder({ instrument_id: inst.id, side, product, type, qty, limit_price: L, status: "open", day: now.day, minute: now.minute, fill_price: null, filled_minute: null, charges: null, reason: null }));
-      return type === "stop"
-        ? `Stop-loss set: sell ${fmtQty(qty)} ${inst.code} if it falls to ₹${fmtPrice(L)}. It stays until it triggers or you cancel it.`
-        : `Target set: sell ${fmtQty(qty)} ${inst.code} when it reaches ₹${fmtPrice(L)}. It stays until it triggers or you cancel it.`;
+      const guarding = Math.max(0, side === "sell" ? held : -held);
+      if (qty > guarding) {
+        throw new Error(guarding ? `You ${side === "sell" ? "hold" : "are short"} ${fmtQty(guarding)} ${inst.code} ${where}.`
+          : side === "sell" ? `You don't hold any ${inst.code} ${where} to protect.` : `You aren't short ${inst.code} intraday.`);
+      }
+      const trail = type === "stop" && input.trailing ? Math.abs(px - L) : null;
+      book.open.push(book.newOrder({ instrument_id: inst.id, side, product, type, qty, limit_price: L, trail, status: "open", day: now.day, minute: now.minute, fill_price: null, filled_minute: null, charges: null, reason: null }));
+      const act = side === "sell" ? "sell" : "buy back";
+      const when = type === "stop" ? (side === "sell" ? "if it falls to" : "if it rises to") : side === "sell" ? "when it reaches" : "when it falls to";
+      const trails = trail ? ` It trails ₹${fmtPrice(trail)} ${side === "sell" ? "below the price as it rises" : "above the price as it falls"}.` : "";
+      return `${type === "stop" ? "Stop-loss" : "Target"} set: ${act} ${fmtQty(qty)} ${inst.code} ${when} ₹${fmtPrice(L)}.${trails} It stays until it triggers or you cancel it.`;
     }
+
     if (type === "limit") {
-      L = input.limit_price;
-      if (!L || !Number.isInteger(L) || L <= 0) throw new Error("Enter a limit price.");
+      L = okPrice(input.limit_price, "limit");
       if (Math.abs(L / px - 1) > 0.2) throw new Error("The limit price must be within 20% of the current price.");
     }
     const marketable = type === "market" || (side === "buy" ? px <= L! : px >= L!);
-    if (side === "buy") {
-      const value = (marketable ? px : L!) * qty;
-      const ch = equityCharges(ctx.charges, product, "buy", value).total;
-      const need = (product === "MIS" ? Math.ceil(value / ctx.rules.mis_leverage) : value) + ch;
-      const avail = product === "HOLD" ? fundAvailable(book, ctx) : available(book, ctx);
-      if (need > avail) throw new Error(`Not enough money${product === "HOLD" ? " in your takeover fund" : ""}. This order needs ${inr(need)} and you have ${inr(Math.max(0, avail))} available.`);
-    } else {
-      const held = book.pos(inst.id, product)?.qty ?? 0;
+    // a market order pays for its size; a marketable limit too, but never past its limit
+    const slipped = slip(px, qty, side, ctx.adv[inst.id]);
+    const fillPx = !marketable ? null : type === "market" ? slipped : side === "buy" ? Math.min(slipped, L!) : Math.max(slipped, L!);
+    const ref = fillPx ?? L!;
+
+    // what this order opens: delivery and takeover buys open and their sells close; intraday can open either way
+    const opens = product === "MIS" ? misOpening(book, inst.id, side, qty, pendingMis(book, inst.id, side)) : side === "buy" ? qty : 0;
+    if (product === "MIS" && opens && now.minute >= SQUARE_OFF_MINUTE) throw new Error("New intraday positions stop at 15:20. You can still close what you have.");
+    if (side === "sell" && product !== "MIS") {
       const selling = book.open.filter((o) => o.status === "open" && o.side === "sell" && !protective(o) && o.instrument_id === inst.id && o.product === product).reduce((s, o) => s + o.qty, 0);
       const can = held - selling;
       if (qty > can) {
         throw new Error(can > 0
-          ? `You can sell up to ${fmtQty(can)} ${inst.code} ${product === "CNC" ? "from your holdings" : product === "HOLD" ? "from your takeover stake" : "intraday"}.`
+          ? `You can sell up to ${fmtQty(can)} ${inst.code} ${product === "CNC" ? "from your holdings" : "from your takeover stake"}.`
           : product === "HOLD" ? `Your takeover fund holds no ${inst.code}.`
-          : product === "CNC" ? `You don't hold any ${inst.code} to sell. Short selling isn't allowed.` : `You have no intraday ${inst.code} to sell. Short selling isn't allowed.`);
+          : `You don't hold any ${inst.code} to sell. Short selling is intraday only: choose Intraday.`);
       }
     }
-    const o = book.newOrder({ instrument_id: inst.id, side, product, type, qty, limit_price: L, status: "open", day: now.day, minute: now.minute, fill_price: null, filled_minute: null, charges: null, reason: null });
-    if (marketable) {
-      fill(book, ctx, o, px, now.minute);
-      return `${side === "buy" ? "Bought" : "Sold"} ${fmtQty(qty)} ${inst.code} at ₹${fmtPrice(px)}.`;
+    if (opens) {
+      const value = ref * opens;
+      const ch = equityCharges(ctx.charges, product, side, ref * qty).total;
+      const need = (product === "MIS" ? Math.ceil(value / ctx.rules.mis_leverage) : value) + ch;
+      const avail = product === "HOLD" ? fundAvailable(book, ctx) : available(book, ctx);
+      if (need > avail) throw new Error(`Not enough money${product === "HOLD" ? " in your takeover fund" : ""}. This order needs ${inr(need)} and you have ${inr(Math.max(0, avail))} available.`);
+    }
+
+    // bracket: checked against the entry price now, placed when the entry fills
+    const sp = input.stop_price || null, tp = input.target_price || null;
+    if (sp || tp) {
+      if (!opens || product === "HOLD") throw new Error("A stop-loss and target go with an order that opens a position.");
+      const long = side === "buy";
+      for (const [lvl, name, below] of [[sp, "stop-loss", long], [tp, "target", !long]] as const) {
+        if (!lvl) continue;
+        okPrice(lvl, name);
+        if (below ? lvl >= ref : lvl <= ref) throw new Error(`The ${name} must be ${below ? "below" : "above"} the entry price, ₹${fmtPrice(ref)}.`);
+        if (Math.abs(lvl / ref - 1) > 0.3) throw new Error(`Keep the ${name} within 30% of the entry price.`);
+      }
+    }
+    const trail = sp && input.trailing ? Math.abs(ref - sp) : null;
+    const legs = [sp && `stop-loss at ₹${fmtPrice(sp)}${trail ? ", trailing" : ""}`, tp && `target at ₹${fmtPrice(tp)}`].filter(Boolean).join(" and ");
+
+    const o = book.newOrder({ instrument_id: inst.id, side, product, type, qty, limit_price: L, stop_price: sp, target_price: tp, trail, status: "open", day: now.day, minute: now.minute, fill_price: null, filled_minute: null, charges: null, reason: null });
+    if (fillPx != null) {
+      fill(book, ctx, o, fillPx, now.minute);
+      const verb = side === "buy" ? (held < 0 ? "Bought back" : "Bought") : product === "MIS" && opens ? "Sold short" : "Sold";
+      const cost = Math.abs(fillPx - px);
+      return `${verb} ${fmtQty(qty)} ${inst.code} at ₹${fmtPrice(fillPx)}.`
+        + (cost ? ` That's ₹${fmtPrice(cost)} a share ${side === "buy" ? "above" : "below"} the last price: the cost of filling at once, bigger for bigger orders.` : "")
+        + (legs ? ` ${legs[0].toUpperCase()}${legs.slice(1)} set.` : "");
     }
     book.open.push(o);
-    return `Order placed: ${side} ${fmtQty(qty)} ${inst.code} at ₹${fmtPrice(L!)} or better. It expires at today's close.`;
+    return `Order placed: ${side} ${fmtQty(qty)} ${inst.code} at ₹${fmtPrice(L!)} or better. It expires at today's close.${legs ? ` When it fills, its ${legs} go live.` : ""}`;
   });
   return result;
 }

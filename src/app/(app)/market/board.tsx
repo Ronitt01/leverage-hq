@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Empty, Input, Select, cx } from "@/components/ui";
 import { pct, price, qty as fmtQty } from "@/lib/market/format";
 import { useLive } from "./live";
 import { TradeButton } from "./home";
+import { typing } from "./ticket";
 
 // shortcut: the watchlist lives in this browser; move it to the database if members want it on every device
 const KEY = "watchlist";
@@ -37,6 +38,13 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
   const day = live?.now.day ?? 0;
   const raw = useSyncExternalStore(subscribe, readList, () => "[]");
   const stars = useMemo(() => new Set<number>(JSON.parse(raw)), [raw]);
+  const search = useRef<HTMLInputElement>(null);
+  // "/" jumps to the search box, as on most trading terminals
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "/" && !typing(e)) { e.preventDefault(); search.current?.focus(); } };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
 
   const trading = useMemo(() => instruments.filter((i) => live?.q[i.id]), [instruments, live]);
   const sectors = useMemo(() => [...new Set(trading.map((i) => i.sector))].sort(), [trading]);
@@ -56,7 +64,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
       <h2 id="board-h" className="sr-only">All stocks</h2>
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-[1fr_12rem_12rem]">
         <label className="sr-only" htmlFor="q">Search stocks</label>
-        <Input name="q" type="search" className="col-span-2 sm:col-span-1" placeholder={`Search ${trading.length} stocks by name or code`} value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
+        <Input ref={search} name="q" type="search" aria-keyshortcuts="/" className="col-span-2 sm:col-span-1" placeholder={`Search ${trading.length} stocks by name or code`} value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
         <label className="sr-only" htmlFor="sector">Sector</label>
         <Select name="sector" value={sector} onChange={(e) => setSector(e.target.value)}>
           <option value="">All sectors</option>
@@ -68,6 +76,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
           {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </Select>
       </div>
+      <p className="-mt-2 mb-3 hidden text-xs text-muted pointer-fine:block" aria-hidden>Keys: <kbd>/</kbd> search · point at a stock and press <kbd>B</kbd> to buy or <kbd>S</kbd> to sell</p>
 
       {rows.length === 0 ? (
         sector === "*" && !query ? <Empty title="Your watchlist is empty">Tap the star next to any stock to keep it here.</Empty> : <Empty title="No stocks match">Try another name, or pick All sectors.</Empty>
@@ -78,7 +87,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
             {rows.map((i) => {
               const q = live!.q[i.id], ch = q[0] / q[1] - 1;
               return (
-                <li key={i.id} className="flex items-center gap-1">
+                <li key={i.id} data-trade-id={i.id} className="flex items-center gap-1">
                   <Star id={i.id} code={i.code} on={stars.has(i.id)} />
                   <Link href={`/market/${i.code}`} className="flex min-w-0 flex-1 items-center justify-between gap-4 py-3">
                     <span className="min-w-0">
@@ -104,7 +113,7 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
               {rows.map((i) => {
                 const q = live!.q[i.id], ch = q[0] / q[1] - 1;
                 return (
-                  <tr key={i.id} className="hover:bg-raise">
+                  <tr key={i.id} data-trade-id={i.id} className="hover:bg-raise">
                     <td className="!pr-0"><Star id={i.id} code={i.code} on={stars.has(i.id)} /></td>
                     <td>
                       <Link href={`/market/${i.code}`} className="group block">

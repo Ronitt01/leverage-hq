@@ -12,7 +12,10 @@ type Row = { id: number; code: string; name: string; qty: number; avg: number; p
 export function Positions({ rows, intraday }: { rows: Row[]; intraday?: boolean }) {
   const q = useLive().live?.q ?? {};
   const px = (r: Row) => q[r.id]?.[0] ?? r.pending ?? r.avg;
-  const total = rows.reduce((s, r) => s + (intraday ? (px(r) - r.avg) * r.qty : px(r) * r.qty), 0);
+  // intraday shows exposure (the size of the bet, long or short); delivery shows what the shares are worth
+  const worth = (r: Row) => Math.abs(px(r) * r.qty);
+  const shares = (r: Row) => (r.qty < 0 ? `Short ${fmtQty(-r.qty)}` : fmtQty(r.qty));
+  const total = rows.reduce((s, r) => s + worth(r), 0);
   const pl = rows.reduce((s, r) => s + (px(r) - r.avg) * r.qty, 0);
   return (
     <>
@@ -22,8 +25,8 @@ export function Positions({ rows, intraday }: { rows: Row[]; intraday?: boolean 
           return (
             <li key={r.id}>
               <Link href={`/market/${r.code}`} className="flex items-center justify-between gap-4 py-3">
-                <span><span className="block font-display font-semibold">{r.code}</span><span className="text-sm text-muted">{fmtQty(r.qty)} at ₹{price(r.avg)}</span></span>
-                <span className="num text-right"><span className="block">{inr(Math.round(px(r) * r.qty))}</span><span className={cx("text-sm", p >= 0 ? "text-bone" : "text-red")}>{signed(Math.round(p))}</span></span>
+                <span><span className="block font-display font-semibold">{r.code}</span><span className="text-sm text-muted">{shares(r)} at ₹{price(r.avg)}</span></span>
+                <span className="num text-right"><span className="block">{inr(Math.round(worth(r)))}</span><span className={cx("text-sm", p >= 0 ? "text-bone" : "text-red")}>{signed(Math.round(p))}</span></span>
               </Link>
             </li>
           );
@@ -37,12 +40,12 @@ export function Positions({ rows, intraday }: { rows: Row[]; intraday?: boolean 
             return (
               <tr key={r.id}>
                 <td><Link href={`/market/${r.code}`} className="font-display font-semibold hover:text-orange">{r.code}</Link><span className="block text-sm text-muted">{r.name}</span></td>
-                <td className="r num">{fmtQty(r.qty)}</td>
+                <td className="r num">{shares(r)}</td>
                 <td className="r num">{price(r.avg)}</td>
                 <td className="r num">{live ? price(live[0]) : <span className="text-sm text-muted">Lists later</span>}</td>
                 <td className={cx("r num", live && live[0] < live[1] ? "text-red" : "text-bone")}>{live ? pct(live[0] / live[1] - 1) : "—"}</td>
-                <td className="r num">{inr(Math.round(px(r) * r.qty))}</td>
-                <td className={cx("r num", p >= 0 ? "text-bone" : "text-red")}>{signed(Math.round(p))}<span className="block text-sm">{pct(px(r) / r.avg - 1)}</span></td>
+                <td className="r num">{inr(Math.round(worth(r)))}</td>
+                <td className={cx("r num", p >= 0 ? "text-bone" : "text-red")}>{signed(Math.round(p))}<span className="block text-sm">{pct((px(r) / r.avg - 1) * Math.sign(r.qty))}</span></td>
               </tr>
             );
           })}
