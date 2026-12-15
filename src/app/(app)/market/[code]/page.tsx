@@ -13,6 +13,7 @@ import { OrderTicket } from "../ticket";
 import { CancelOrder, ShareTrade } from "../order-buttons";
 import { DayStats } from "./day-stats";
 import { CrowdBar } from "../club-ui";
+import { CompanyMark } from "../company";
 import { crowdNow } from "@/lib/market/floor";
 import { MIN_CROWD } from "@/lib/market/club";
 
@@ -32,6 +33,7 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
   const { data: fills } = await createAdminClient().from("market_orders")
     .select("id, side, product, type, qty, fill_price, day, filled_minute, status, reason, limit_price, shared_message_id")
     .eq("user_id", me.id).eq("instrument_id", inst.id).neq("status", "open").order("id", { ascending: false }).limit(8);
+  const { data: about } = await createAdminClient().from("market_instruments").select("about").eq("id", inst.id).maybeSingle();
   const openOrders = book.open.filter((o) => o.status === "open" && o.instrument_id === inst.id);
   const last = live?.of(inst.id) ?? null;
   const notListed = inst.first_day > ctx.now.day;
@@ -40,10 +42,16 @@ export default async function Stock({ params }: PageProps<"/market/[code]">) {
   return (
     <div className="flex flex-col gap-10">
       <header className="flex flex-wrap items-end justify-between gap-6">
-        <div>
+        <div className="max-w-2xl">
           <Link href="/market" className="label hover:text-bone">← All stocks</Link>
-          <h1 className="mt-2 flex flex-wrap items-center gap-3 text-3xl md:text-[2.5rem]">{inst.code} <Tag>{inst.sector}</Tag></h1>
-          <p className="mt-1 text-muted">{inst.name}</p>
+          <div className="mt-2 flex items-center gap-4">
+            <CompanyMark code={inst.code} name={inst.name} size="lg" />
+            <div>
+              <h1 className="flex flex-wrap items-center gap-3 text-3xl md:text-[2.5rem]">{inst.code} <Tag>{inst.sector}</Tag></h1>
+              <p className="mt-1 text-muted">{inst.name}</p>
+            </div>
+          </div>
+          {about?.about && <p className="mt-4">{about.about}</p>}
         </div>
         {notListed ? <p className="text-muted">Starts trading on a later day</p> : <LivePrice id={inst.id} size="lg" />}
       </header>

@@ -6,6 +6,7 @@ import { pct, price, qty as fmtQty } from "@/lib/market/format";
 import { useLive } from "./live";
 import { TradeButton } from "./home";
 import { typing } from "./ticket";
+import { CompanyMark } from "./company";
 
 // shortcut: the watchlist lives in this browser; move it to the database if members want it on every device
 const KEY = "watchlist";
@@ -90,7 +91,8 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
                 <li key={i.id} data-trade-id={i.id} className="flex items-center gap-1">
                   <Star id={i.id} code={i.code} on={stars.has(i.id)} />
                   <Link href={`/market/${i.code}`} className="flex min-w-0 flex-1 items-center justify-between gap-4 py-3">
-                    <span className="min-w-0">
+                    <CompanyMark code={i.code} name={i.name} />
+                    <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2 font-display font-semibold">{i.code}{held.includes(i.id) && <Held />}{i.first_day === day && <New />}</span>
                       <span className="block truncate text-sm text-muted">{i.name}</span>
                     </span>
@@ -116,9 +118,12 @@ export function StockBoard({ instruments, held }: { instruments: Inst[]; held: n
                   <tr key={i.id} data-trade-id={i.id} className="hover:bg-raise">
                     <td className="!pr-0"><Star id={i.id} code={i.code} on={stars.has(i.id)} /></td>
                     <td>
-                      <Link href={`/market/${i.code}`} className="group block">
-                        <span className="flex items-center gap-2 font-display font-semibold group-hover:text-orange">{i.code}{held.includes(i.id) && <Held />}{i.first_day === day && <New />}</span>
-                        <span className="text-sm text-muted">{i.name}</span>
+                      <Link href={`/market/${i.code}`} className="group flex items-center gap-3">
+                        <CompanyMark code={i.code} name={i.name} />
+                        <span>
+                          <span className="flex items-center gap-2 font-display font-semibold group-hover:text-orange">{i.code}{held.includes(i.id) && <Held />}{i.first_day === day && <New />}</span>
+                          <span className="text-sm text-muted">{i.name}</span>
+                        </span>
                       </Link>
                     </td>
                     <td className="text-sm text-muted">{i.sector}</td>

@@ -33,6 +33,7 @@ const VISIBILITY = [
   ["Your market net worth", "Everyone, on the market leaderboard"],
   ["Your theses and co-signs", "Everyone, on the Theses tab"],
   ["Your share of the crowd in a stock", "Nobody: only totals across 3 or more members"],
+  ["Your history lesson results", "Only you"],
   ["Money you put in a fund", "You; the fund shows only its total and investor count"],
   ["Time spent in the app", "Club admins, as totals only"],
   ["Password", "Nobody, not even admins"],
@@ -169,6 +170,8 @@ export default async function Guide() {
             ["Theses", "Once you’re in a trade, post your thesis: stop, target, timeframe and why. The replay scores it, and your record of calls sits apart from your profit. Others can co-sign the ones they back."],
             ["Funds", "Finish #1 on the weekly board two weeks in a row and you can apply for a fund manager’s licence. A fund follows its manager’s own portfolio; members buy units, can take money out from the next week, and pay the manager a cut of any profit."],
             ["Bot league", "Trading rules that run themselves on the replay’s daily prices, ranked against each other. Only members with a bot builder’s licence can put bots on the board."],
+            ["Companies", "Every stock’s page says what kind of business it is: a private bank, a cement maker, an IT exporter. Read it before you trade; the sector and the business tell you how a stock tends to react to news."],
+            ["History", "Famous moments in the Indian market, like the 2008 crash, with real company names and real dates. Play each one a day at a time with ₹10 lakh of practice money, then read what happened. Nothing to win, and it never affects your market account."],
           ].map(([t, d]) => (
             <li key={t} className="grid gap-1 py-4 sm:grid-cols-[8rem_1fr] sm:gap-6">
               <span className="label text-orange">{t}</span>
